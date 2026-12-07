@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0c0f12">
+<title>像素撤离</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="vignette"></div>
+<div id="hurt"></div>
+
+<!-- 战局 HUD -->
+<div id="hud" class="hidden">
+  <div id="hud-tl">
+    <div class="bar hp"><i id="hpFill"></i><b id="hpTxt">100</b></div>
+    <div class="bar st"><i id="stFill"></i></div>
+    <div id="status"></div>
+  </div>
+  <div id="compass"></div>
+  <div id="timer">12:00</div>
+  <div id="extracts"></div>
+  <button id="btnPause" class="hbtn">II</button>
+  <div id="hud-bc">
+    <div id="weapon"><span id="wName"></span><b id="wAmmo"></b></div>
+    <div id="quick">
+      <button class="q" id="qBand"><i></i><b id="qBandN">x0</b></button>
+      <button class="q" id="qMed"><i></i><b id="qMedN">x0</b></button>
+    </div>
+  </div>
+  <div id="progress" class="hidden"><span id="progTxt"></span><div class="pbar"><i id="progFill"></i></div></div>
+  <div id="banner" class="hidden"></div>
+  <div id="prompt" class="hidden"></div>
+  <div id="labels"></div>
+</div>
+<div id="toast"></div>
+
+<!-- 触屏控件 -->
+<div id="touch">
+  <div id="zoneL"></div>
+  <div id="zoneR"></div>
+  <div id="stickL" class="stick"><i></i></div>
+  <div id="stickR" class="stick"><i></i></div>
+  <button class="tbtn" id="tbInteract" data-act="interact">搜索</button>
+  <button class="tbtn" id="tbReload" data-act="reload">换弹</button>
+  <button class="tbtn" id="tbSwap" data-act="swap">切枪</button>
+  <button class="tbtn" id="tbInv" data-act="inv">背包</button>
+</div>
+
+<!-- 战局内背包 -->
+<div id="scr-inv" class="screen hidden">
+  <div class="sheet">
+    <div class="sheet-head"><h2>背包</h2><span id="invKg"></span><button class="x" data-close="inv">关闭</button></div>
+    <div class="cols">
+      <section>
+        <h3>装备</h3><div class="slots" id="invSlots"></div>
+        <h3>口袋</h3><div class="grid" id="invPockets"></div>
+        <h3>保险箱 <small>阵亡不掉</small></h3><div class="grid" id="invSecure"></div>
+      </section>
+      <section>
+        <h3>背包</h3><div class="grid" id="invBag"></div>
+      </section>
+      <section id="invLootSec">
+        <h3 id="invLootName">容器</h3><div class="grid" id="invLoot"></div>
+        <p class="hint" id="invLootHint"></p>
+      </section>
+    </div>
+  </div>
+</div>
+
+<!-- 主菜单 -->
+<div id="scr-menu" class="screen">
+  <div class="menu">
+    <h1>像素撤离</h1>
+    <p class="tag">搜 · 打 · 撤</p>
+    <div class="me" id="me"></div>
+    <button class="btn" data-act="raid">进入战局</button>
+    <button class="btn alt" data-act="stash">仓库与装备</button>
+    <button class="btn alt" data-act="help">操作说明</button>
+    <button class="btn alt" data-act="fs">全屏</button>
+  </div>
+</div>
+
+<!-- 仓库与装备 -->
+<div id="scr-stash" class="screen hidden">
+  <div class="sheet">
+    <div class="sheet-head"><h2>仓库与装备</h2><span id="stashMoney"></span><button class="x" data-close="stash">返回</button></div>
+    <div class="cols">
+      <section>
+        <h3>出战装备</h3><div class="slots" id="stSlots"></div>
+        <h3>口袋</h3><div class="grid" id="stPockets"></div>
+        <h3>保险箱 <small>阵亡不掉</small></h3><div class="grid" id="stSecure"></div>
+      </section>
+      <section>
+        <h3>仓库 <small id="stashCap"></small></h3><div class="grid" id="stGrid"></div>
+      </section>
+    </div>
+    <div class="sheet-foot"><span class="hint">点物品：装备 / 放回仓库 / 出售</span><button class="btn small" data-act="raid">进入战局</button></div>
+  </div>
+</div>
+
+<!-- 结算 -->
+<div id="scr-result" class="screen hidden">
+  <div class="menu">
+    <h2 id="resTitle"></h2>
+    <p class="tag" id="resSub"></p>
+    <div id="resStats"></div>
+    <div id="resItems"></div>
+    <button class="btn" data-act="menu">返回基地</button>
+  </div>
+</div>
+
+<!-- 暂停 -->
+<div id="scr-pause" class="screen hidden">
+  <div class="menu">
+    <h2>暂停</h2>
+    <button class="btn" data-act="resume">继续</button>
+    <button class="btn alt" data-act="help">操作说明</button>
+    <button class="btn red" data-act="abandon" id="btnAbandon">放弃战局</button>
+  </div>
+</div>
+
+<!-- 操作说明 -->
+<div id="scr-help" class="screen hidden">
+  <div class="menu">
+    <h2>操作说明</h2>
+    <div class="help">
+      <p><b>手机</b>　左半屏拖动 = 移动，推到最外圈 = 冲刺；右半屏拖动 = 瞄准并开火，轻点 = 自动瞄准最近的敌人开火。右下角按钮：搜索、换弹、切枪、背包。</p>
+      <p><b>电脑</b>　WASD 移动，Shift 冲刺，鼠标瞄准、左键开火；R 换弹，Q 切枪，E 搜索，Tab 背包，4 绷带，5 急救包，Esc 暂停。</p>
+      <p><b>玩法</b>　进图后搜容器、打敌人，把值钱的东西装进背包，在倒计时结束前走到绿色撤离点，站满 5 秒才算撤离成功。</p>
+      <p><b>代价</b>　阵亡或超时，只保住保险箱里的东西，其余全丢。负重超过 18 kg 会变慢，超过 34 kg 无法冲刺。</p>
+    </div>
+    <button class="btn" data-act="helpback">明白了</button>
+  </div>
+</div>
+
+<div id="itemmenu" class="hidden"></div>
+<div id="rotate"><div><div class="ph"></div><div class="t1">请把设备横过来</div><div class="t2">像素撤离为横屏游戏</div></div></div>
+
+<script src="js/core.js"></script>
+<script src="js/data.js"></script>
+<script src="js/inv.js"></script>
+<script src="js/iso.js"></script>
+<script src="js/mapgen.js"></script>
+<script src="js/art.js"></script>
+<script src="js/raid.js"></script>
+<script src="js/render.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/input.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
