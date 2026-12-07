@@ -8,6 +8,7 @@
 
   let prof = G.save.load();
   if (!prof || prof.v !== 1 || !prof.stash || !prof.gear) prof = G.newProfile();
+  if (!prof.trader || !prof.trader.zhou) prof.trader = G.newTraderState();
   let raid = null, paused = false, last = 0, state = 'menu', backdrop = null;
 
   G.profile = function () { return prof; };
@@ -45,6 +46,7 @@
   G.on('finish', function (o) {
     state = 'result';
     G.input.enabled = false;
+    prof.trader = G.newTraderState();          // 每局结束，商人补货
     G.persist();
     G.audio.finish(o.result === 'extracted');
     G.ui.showResult(o);
@@ -58,7 +60,8 @@
   G.on('reload', function () { G.audio.reload(); });
   G.on('dry', function () { G.audio.dry(); });
   G.on('searchStart', function () { G.audio.search(); });
-  G.on('searchDone', function () { G.audio.open(); });
+  G.on('searchDone', function () { G.audio.open(); G.ui.refresh(); });
+  G.on('reveal', function (it) { G.audio.reveal(G.items[it.id].rar); G.ui.refresh(); });
   G.on('healed', function () { G.audio.heal(); });
   G.on('spotted', function () { G.audio.alert(); });
   G.on('step', function () { G.audio.step(); });

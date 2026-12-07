@@ -1,10 +1,24 @@
-/* 像素撤离 · render —— 等距视角渲染：地表 → 影子 → 按深度排序的墙/道具/容器/人物 → 弹道与粒子 */
+/* 像素撤离 · render —— 等距视角渲染：地表 → 影子 → 按深度排序的墙/道具/容器/人物 → 标记、弹道与粒子 */
 (function (root) {
   'use strict';
   const G = root.G, U = G.util, Iso = G.iso, A = G.art;
   const tileTab = [];
-  function tiles(type) { return tileTab[type] || (tileTab[type] = [A.tile(type, 0), A.tile(type, 1), A.tile(type, 2), A.tile(type, 3)]); }
+  function tiles(type) {
+    return tileTab[type] || (tileTab[type] = [0, 1, 2, 3, 4, 5, 6, 7].map(function (v) { return A.tile(type, v); }));
+  }
   const GUN_D = '#1c1e24', GUN_L = '#5a606b';
+
+  // 每个墙格的四邻有没有墙（1 西 2 东 4 北 8 南），算一次存在地图对象上
+  function wallMask(m) {
+    if (m._wmask) return m._wmask;
+    const S = m.w, w = m.wall, out = new Uint8Array(S * S);
+    for (let ty = 0; ty < S; ty++) for (let tx = 0; tx < S; tx++) {
+      const i = ty * S + tx;
+      if (!w[i]) continue;
+      out[i] = (tx > 0 && w[i - 1] ? 1 : 0) | (tx < S - 1 && w[i + 1] ? 2 : 0) | (ty > 0 && w[i - S] ? 4 : 0) | (ty < S - 1 && w[i + S] ? 8 : 0);
+    }
+    return (m._wmask = out);
+  }
 
   G.drawWorld = function (g, view, raid) {
     const m = raid.map, S = m.w, ter = m.terrain, wall = m.wall, sol = m.solid;
@@ -25,13 +39,14 @@
     // 可见格范围：vx/vy 含地图外（画暗色地表，地图边缘不露大片黑），tx/ty 是地图内的部分
     const vx0 = Math.floor(x0) - 2, vx1 = Math.ceil(x1) + 2, vy0 = Math.floor(y0) - 2, vy1 = Math.ceil(y1) + 2;
     const tx0 = Math.max(0, vx0), tx1 = Math.min(S - 1, vx1), ty0 = Math.max(0, vy0), ty1 = Math.min(S - 1, vy1);
+    const wmask = wallMask(m);
 
     // 1) 地表
     for (let ty = vy0; ty <= vy1; ty++) for (let tx = vx0; tx <= vx1; tx++) {
       // 地图外：必须先判范围再取值（直接读数组时，右/下边缘的越界下标会落到下一行，读到地图另一头的地块）
       const out = tx < 0 || ty < 0 || tx >= S || ty >= S;
       const t = out ? ((tx < -1 || ty < -1 || tx > S || ty > S) ? 9 : 8) : ter[ty * S + tx];
-      g.drawImage(tiles(t)[(tx * 7 + ty * 13) & 3], ox + (tx - ty) * 16 - 16, oy + (tx + ty) * 8);
+      g.drawImage(tiles(t)[(tx * 7 + ty * 13) & 7], ox + (tx - ty) * 16 - 16, oy + (tx + ty) * 8);
     }
     // 撤离点：地面上一圈流动的绿色虚线
     g.fillStyle = '#7ee08a';
@@ -44,9 +59,32 @@
         g.fillRect(Math.round(ex + Iso.sx(cx, cy)), Math.round(ey + Iso.sy(cx, cy)), 2, 1);
       }
     }
-    // 2) 影子
-    g.globalAlpha = 0.3;
+
+    // 2) 影子：光从右上来，墙、道具、容器都朝左下投影；墙根再压一圈暗角
+    const shW = A.shadow(1, 1, A.HW), ao = A.ao();
+    g.globalAlpha = 0.15;
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      if (wall[ty * S + tx]) g.drawImage(ao.c, ox + (tx - ty) * 16 + ao.ox, oy + (tx + ty) * 8 + ao.oy);
+    }
+    g.globalAlpha = 0.27;
+    for (let ty = ty0; ty <= ty1; ty++) for (let tx = tx0; tx <= tx1; tx++) {
+      if (wall[ty * S + tx]) g.drawImage(shW.c, ox + (tx - ty) * 16 + shW.ox, oy + (tx + ty) * 8 + shW.oy);
+    }
+    for (let i = 0; i < m.props.length; i++) {
+      const p = m.props[i];
+      if (p.tx < tx0 - 2 || p.tx > tx1 + 2 || p.ty < ty0 - 2 || p.ty > ty1 + 2) continue;
+      const s = A.propShadow(p.kind, p.w === 2), px = ox + (p.tx - p.ty) * 16, py = oy + (p.tx + p.ty) * 8;
+      if (s.oy === 0) g.drawImage(s.c, px + s.ox, py);          // 方盒子：影子和盒子同一个锚点
+      else g.drawImage(s.c, px + s.ox, py + 8 + s.oy);          // 圆滚滚的：影子在格子中心
+    }
+    for (let i = 0; i < raid.containers.length; i++) {
+      const c = raid.containers[i];
+      if (!c.seen) continue;
+      const d = A.contDim[c.kind], s = A.shadow(d[0], d[1], d[2]);
+      g.drawImage(s.c, Math.round(ox + Iso.sx(c.x, c.y)) + s.ox, Math.round(oy + Iso.sy(c.x, c.y)) - (c.solid ? 8 : 0));
+    }
     g.fillStyle = '#000';
+    g.globalAlpha = 0.3;
     for (let i = 0; i < raid.actors.length; i++) {
       const a = raid.actors[i];
       if (a.dead || a.vis < 0.05) continue;
@@ -84,13 +122,13 @@
     for (let i = 0; i < list.length; i++) {
       const o = list[i];
       if (o.k === 0) {
-        const s = A.wall(o.w);
+        const s = A.wall(o.w, wmask[o.ty * S + o.tx]);
         g.drawImage(s.c, ox + (o.tx - o.ty) * 16 + s.ox, oy + (o.tx + o.ty) * 8 + s.oy);
       } else if (o.k === 1) {
         const p = o.p, s = A.prop(p.kind, p.v, p.w === 2);
         g.drawImage(s.c, ox + (p.tx - p.ty) * 16 + s.ox, oy + (p.tx + p.ty) * 8 + s.oy);
       } else if (o.k === 2) {
-        const c = o.c, s = A.container(c.kind, c.opened, c.who);
+        const c = o.c, s = A.container(c.kind, c.opened, c.who, c.opened && c.inv.items.length === 0);
         g.drawImage(s.c, Math.round(ox + Iso.sx(c.x, c.y) + s.ox), Math.round(oy + Iso.sy(c.x, c.y) + s.oy - (c.solid ? 8 : 0)));
       } else drawActor(g, raid, o.a, ox, oy);
     }
@@ -104,19 +142,29 @@
       if (hid) {
         g.globalAlpha = 0.38;
         const dir = ((Math.round(p.ang / (Math.PI / 4)) % 8) + 8) % 8, frame = p.moving ? (Math.floor(p.anim) & 3) : 0;
-        const s = A.human('player', dir, frame), fx = Math.round(ox + Iso.sx(p.x, p.y)), fy = Math.round(oy + Iso.sy(p.x, p.y));
+        const s = A.human('player', dir, frame, !!p.gear.backpack), fx = Math.round(ox + Iso.sx(p.x, p.y)), fy = Math.round(oy + Iso.sy(p.x, p.y));
         g.drawImage(s.c, fx + s.ox, fy + s.oy);
         g.globalAlpha = 1;
       }
     }
-    // 5) 没搜过的容器：闪一下
-    g.fillStyle = '#fff6c8';
+    // 5) 容器标记：没搜过的闪一下；搜过但还有东西的顶着一个菱形
     for (let i = 0; i < raid.containers.length; i++) {
       const c = raid.containers[i];
-      if (c.opened || !c.vis) continue;
-      const ph = (now * 1.6 + c.x * 3.1 + c.y) % 1, sx = Math.round(ox + Iso.sx(c.x, c.y)), sy = Math.round(oy + Iso.sy(c.x, c.y)) - (c.solid ? 20 : 10);
-      if (ph < 0.12) g.fillRect(sx, sy, 1, 1);
-      else if (ph < 0.24) { g.fillRect(sx - 1, sy, 3, 1); g.fillRect(sx, sy - 1, 1, 3); }
+      if (!c.seen || !c.vis) continue;
+      const d = A.contDim[c.kind];
+      const sx = Math.round(ox + Iso.sx(c.x, c.y)), sy = Math.round(oy + Iso.sy(c.x, c.y)) - (c.solid ? 8 : 0) - d[2] - 5;
+      if (!c.opened) {
+        const ph = (now * 1.6 + c.x * 3.1 + c.y) % 1;
+        g.fillStyle = '#fff6c8';
+        if (ph < 0.12) g.fillRect(sx, sy, 1, 1);
+        else if (ph < 0.24) { g.fillRect(sx - 1, sy, 3, 1); g.fillRect(sx, sy - 1, 1, 3); }
+      } else if (c.inv.items.length) {
+        const by = sy - 2 - (Math.sin(now * 3.2 + c.x * 1.7 + c.y) > 0.3 ? 1 : 0);
+        g.fillStyle = '#16181d'; g.fillRect(sx - 3, by - 1, 7, 3); g.fillRect(sx - 1, by - 3, 3, 7);
+        g.fillStyle = c.kind === 'body' || c.kind === 'drop' ? '#8fd0ff' : '#f2b84b';
+        g.fillRect(sx - 2, by, 5, 1); g.fillRect(sx, by - 2, 1, 5); g.fillRect(sx - 1, by - 1, 3, 3);
+        g.fillStyle = '#fff3c9'; g.fillRect(sx - 1, by - 1, 1, 1);
+      }
     }
     // 6) 弹道
     for (let i = 0; i < raid.tracers.length; i++) {
@@ -142,7 +190,7 @@
   function drawActor(g, raid, a, ox, oy) {
     const fx = Math.round(ox + Iso.sx(a.x, a.y)), fy = Math.round(oy + Iso.sy(a.x, a.y));
     const dir = ((Math.round(a.ang / (Math.PI / 4)) % 8) + 8) % 8, frame = a.moving ? (Math.floor(a.anim) & 3) : 0;
-    const s = A.human(a.who, dir, frame);
+    const s = A.human(a.who, dir, frame, a.isPlayer && !!a.gear.backpack);
     const w = raid.weapons(a)[a.cur], wd = w ? G.items[w.id] : null;
     if (a.vis < 1) g.globalAlpha = a.vis;
     if (wd && A.gun(a.ang, wd.len).back) A.drawGun(g, fx, fy, a.ang, wd.len, GUN_D, GUN_L);

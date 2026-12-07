@@ -1,21 +1,27 @@
-/* 像素撤离 · input —— 键鼠与触屏。左半屏摇杆移动（推到最外圈冲刺），右半屏摇杆瞄准并开火（轻点自动瞄准） */
+/* 像素撤离 · input —— 键鼠与触屏。
+ * 左半屏摇杆移动（推到最外圈冲刺）；右半屏摇杆只瞄准；
+ * 右下角「开火」按钮按住连发（按住时拖动可以边打边转方向，没拖动就自动瞄准最近的敌人）。 */
 (function (root) {
   'use strict';
   const G = root.G;
   const inp = G.input = {
-    mx: 0, my: 0, sprint: false, touch: false, aim: false, ax: 0, ay: 0, fire: false, fireEdge: false,
+    mx: 0, my: 0, sprint: false, touch: false, aim: false, ax: 0, ay: 0, fire: false, fireEdge: false, fireDir: null,
     interact: false, reload: false, swap: false, inv: false, pause: false, bandage: false, medkit: false,
     mouseX: 240, mouseY: 135, enabled: false
   };
   const keys = {};
-  let mdown = false, jx = 0, jy = 0, sprintLock = false, aimOn = false, ax = 0, ay = 0, tapFire = 0, touchMode = false;
+  let mdown = false, jx = 0, jy = 0, sprintLock = false, aimOn = false, ax = 0, ay = 0, touchMode = false;
+  let btnFire = false, fireDir = null, fireId = null, fx0 = 0, fy0 = 0;
 
   inp.clearEdges = function () {
     inp.fireEdge = inp.interact = inp.reload = inp.swap = inp.inv = inp.pause = inp.bandage = inp.medkit = false;
   };
   inp.reset = function () {
     for (const k in keys) keys[k] = false;
-    mdown = false; jx = jy = 0; aimOn = false; sprintLock = false; tapFire = 0;
+    mdown = false; jx = jy = 0; aimOn = false; sprintLock = false;
+    btnFire = false; fireDir = null; fireId = null;
+    const fb = document.getElementById('tbFire');
+    if (fb) fb.classList.remove('on');
     inp.clearEdges();
   };
 
@@ -25,7 +31,7 @@
     return l > 0.001 ? { x: wx / l, y: wy / l } : null;
   }
 
-  inp.poll = function (dt) {
+  inp.poll = function () {
     let kx = 0, ky = 0;
     if (keys.KeyW || keys.ArrowUp) ky -= 1;
     if (keys.KeyS || keys.ArrowDown) ky += 1;
@@ -36,8 +42,8 @@
     else { inp.mx = 0; inp.my = 0; }
     inp.sprint = !!(keys.ShiftLeft || keys.ShiftRight) || sprintLock;
     inp.touch = touchMode; inp.aim = aimOn; inp.ax = ax; inp.ay = ay;
-    tapFire = Math.max(0, tapFire - dt);
-    inp.fire = mdown || aimOn || tapFire > 0;
+    inp.fireDir = fireDir;
+    inp.fire = mdown || btnFire;
   };
 
   function setTouch(on) {
@@ -95,7 +101,7 @@
         base.style.display = 'block';
         base.style.left = (ox - R - 6) + 'px'; base.style.top = (oy - R - 6) + 'px';
         knob.style.transform = 'translate(0px,0px)';
-        move(0, 0, e.timeStamp);
+        move(0, 0);
       }, { passive: false });
       zone.addEventListener('touchmove', function (e) {
         e.preventDefault();
@@ -106,7 +112,7 @@
           const d = Math.hypot(dx, dy);
           if (d > R) { dx = dx / d * R; dy = dy / d * R; }
           knob.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
-          move(dx / R, dy / R, e.timeStamp);
+          move(dx / R, dy / R);
         }
       }, { passive: false });
       const fin = function (e) {
@@ -114,7 +120,7 @@
           const t = e.changedTouches[i];
           if (t.identifier !== id) continue;
           id = null; base.style.display = 'none';
-          end(e.timeStamp);
+          end();
         }
       };
       zone.addEventListener('touchend', fin);
@@ -125,22 +131,44 @@
       const m = Math.hypot(x, y);
       if (m > 0.92) sprintLock = true; else if (m < 0.7) sprintLock = false;
     }, function () { jx = 0; jy = 0; sprintLock = false; });
-    let t0 = 0, maxM = 0;
-    stick('zoneR', 'stickR', function (x, y, ts) {
+    // 右摇杆：只瞄准，不开火
+    stick('zoneR', 'stickR', function (x, y) {
       const m = Math.hypot(x, y), w = toWorld(x, y);
-      if (m > 0.3 && w) { aimOn = true; ax = w.x; ay = w.y; maxM = Math.max(maxM, m); }
-      else { aimOn = false; if (m < 0.1) t0 = ts; }
-    }, function (ts) {
-      aimOn = false;
-      if (ts - t0 < 260 && maxM < 0.3 && inp.enabled) { tapFire = 0.22; inp.fireEdge = true; }   // 轻点：自动瞄准开火
-      maxM = 0; t0 = 0;
-    });
+      if (m > 0.3 && w) { aimOn = true; ax = w.x; ay = w.y; }
+      else aimOn = false;
+    }, function () { aimOn = false; });
+    // 其余按钮：点一下触发
     const btns = document.querySelectorAll('.tbtn[data-act]');
     for (let i = 0; i < btns.length; i++) {
       btns[i].addEventListener('pointerdown', function (e) {
         e.preventDefault();
         if (inp.enabled) inp[this.getAttribute('data-act')] = true;
       });
+    }
+    // 开火按钮：按住连发；按住时拖动 = 边打边转方向
+    const fb = document.getElementById('tbFire');
+    if (fb) {
+      fb.addEventListener('pointerdown', function (e) {
+        e.preventDefault();
+        if (!inp.enabled || fireId !== null) return;
+        fireId = e.pointerId; fx0 = e.clientX; fy0 = e.clientY;
+        try { fb.setPointerCapture(e.pointerId); } catch (err) { /* 不支持捕获也能用，只是手指滑出按钮会断） */ }
+        btnFire = true; fireDir = null; inp.fireEdge = true;
+        fb.classList.add('on');
+      });
+      fb.addEventListener('pointermove', function (e) {
+        if (e.pointerId !== fireId) return;
+        const dx = e.clientX - fx0, dy = e.clientY - fy0;
+        fireDir = Math.hypot(dx, dy) > 14 ? toWorld(dx, dy) : null;
+      });
+      const fEnd = function (e) {
+        if (e.pointerId !== fireId) return;
+        fireId = null; btnFire = false; fireDir = null;
+        fb.classList.remove('on');
+      };
+      fb.addEventListener('pointerup', fEnd);
+      fb.addEventListener('pointercancel', fEnd);
+      fb.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     }
   }
 

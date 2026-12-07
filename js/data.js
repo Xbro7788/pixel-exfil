@@ -110,6 +110,19 @@
     town: { id: 'town', name: '废弃小镇', size: 56, time: 12 * 60, scavs: 10, guards: 4 }
   };
 
+  // —— 商人：markup 进货加价；stock 货架 [物品id, 数量]，每局结束后补满
+  G.traders = {
+    zhou: {
+      id: 'zhou', name: '老周', title: '杂货商', markup: 1.4,
+      hello: ['来了？看看货。', '老规矩，概不退换。', '今天外面不太平，缺什么赶紧买。'],
+      buy: ['成交。', '识货。', '拿好，路上小心。'],
+      sell: ['这东西我收了。', '行吧，算你便宜。', '下回有货再来。'],
+      stock: [['w_pistol', 2], ['w_smg', 1], ['w_shotgun', 1], ['a_9mm', 240], ['a_12g', 60], ['a_762', 120],
+        ['bandage', 10], ['medkit', 5], ['armor_light', 2], ['helmet', 2], ['bp_small', 1], ['bp_mid', 1],
+        ['v_tape', 3], ['v_wire', 3], ['v_fuel', 2]]
+    }
+  };
+
   // —— 技能（第一步先落数据，后续步骤接入效果）
   G.skills = {
     stamina: { name: '耐力', desc: '提升体力上限与恢复速度' },

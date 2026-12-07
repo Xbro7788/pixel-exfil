@@ -6,7 +6,9 @@
  *   full     菜单 → 仓库 → 说明 → 进图 → 移动 → 冲刺 → 开火 → 搜刮 → 撤离 → 结算（触摸）
  *   extract  仓库装冲锋枪 → 进图 → 打到撤离点 → 结算（触摸）
  *   abandon  进图后暂停并放弃战局（触摸）
- *   desk     桌面键鼠：仓库布局 → 进图 → 移动/冲刺/瞄准开火/换弹/切枪/背包/暂停 → 搜刮 → 地图边缘 → 放弃战局
+ *   desk     桌面键鼠：仓库布局（鼠标拖放装备）→ 进图 → 移动/冲刺/瞄准开火/换弹/切枪/背包/暂停 → 搜刮（拖放拿取）→ 地图边缘 → 放弃战局
+ *   trade    商人：货架购买 → 把仓库里的东西拖给商人卖掉 → 卖出全部物资
+ *   layout   布局：进图后站到最近的容器旁打开它，检查容器网格和背包网格是否同时完整可见
  * 用无头浏览器 + 调试协议模拟手机尺寸和真实触摸，截图存到 tools/out-phone/。 */
 'use strict';
 const { spawn, spawnSync } = require('child_process');
@@ -291,11 +293,12 @@ async function main() {
         const nav = await ev(NAV(tx, ty));
         if (!nav) { note('  找不到路'); break; }
         if (nav.th) {
-          // 遇敌：站定，连点右半屏（自动瞄准最近的敌人开火）
+          // 遇敌：站定，按「开火」按钮（自动瞄准最近的敌人）
           if (left || right) { await tEnd(); left = right = false; }
           if (s.ammo === 0) { await tap('#tbReload'); await sleep(2400); continue; }
-          await tStart([{ x: R.x, y: R.y, id: 2 }]); await sleep(60); await tEnd();
-          await sleep(260);
+          const fb = await center('#tbFire');
+          await tStart([{ x: fb.x, y: fb.y, id: 2 }]); await sleep(140); await tEnd();
+          await sleep(220);
           continue;
         } else {
           if (right) { await tEnd(); left = right = false; }
@@ -315,10 +318,16 @@ async function main() {
       return ev('(function(){var r=G.raid,p=r.player,best=null;for(var i=0;i<r.map.extracts.length;i++){var e=r.map.extracts[i],pa=r.map.findPath(p.x,p.y,e.x,e.y);if(!pa)continue;var n=0,px=p.x,py=p.y;for(var k=0;k<pa.length;k++){for(var t=0;t<=1;t+=0.25){var x=px+(pa[k].x-px)*t,y=py+(pa[k].y-py)*t;for(var j=0;j<r.actors.length;j++){var a=r.actors[j];if(a.isPlayer||a.dead)continue;if(Math.hypot(a.x-x,a.y-y)<7)n++;}}px=pa[k].x;py=pa[k].y;}if(!best||n<best.n)best={x:e.x,y:e.y,name:e.name,d:Math.hypot(e.x-p.x,e.y-p.y),n:n};}return best;})()');
     };
     const RESULT = '(function(){var q=function(s){return document.querySelector(s).textContent;};return {title:q("#resTitle"),sub:q("#resSub"),stats:q("#resStats"),items:q("#resItems").trim().slice(0,300)};})()';
+    const sect = function (root) {
+      return '(function(){var o=[],ss=document.querySelectorAll(' + JSON.stringify(root + ' .cols > section') + ');for(var i=0;i<ss.length;i++){var e=ss[i],r=e.getBoundingClientRect();o.push({w:Math.round(r.width),h:Math.round(r.height),sh:e.scrollHeight,ch:e.clientHeight,sw:e.scrollWidth,cw:e.clientWidth});}return o;})()';
+    };
+    // 拖放起止点：容器里第一件已翻出的物品 → 背包网格第 (1,1) 格
+    const DRAG_PTS = '(function(){var r=G.raid,it=document.querySelector("#invLoot .it:not(.unk)"),g=document.querySelector("#invBag");if(!it||!g)return null;g.scrollIntoView({block:"nearest",inline:"nearest"});var a=it.getBoundingClientRect(),b=g.getBoundingClientRect(),c=(b.width-4)/r.player.bag.cols;return {x0:a.left+a.width/2,y0:a.top+a.height/2,x1:b.left+2+c*1.5,y1:b.top+2+c*1.5,id:it._it.id};})()';
     const SMG_POS = '(function(){var p=G.profile(),it=null,i;for(i=0;i<p.stash.items.length;i++)if(p.stash.items[i].id==="w_smg")it=p.stash.items[i];if(!it)return null;var s=G.inv.size(it,it.rot),g=document.querySelector("#stGrid"),r=g.getBoundingClientRect(),c=(r.width-4)/p.stash.cols;return {x:r.left+2+(it.x+s.w/2)*c,y:r.top+2+(it.y+s.h/2)*c};})()';
     const NEAREST_BOX = '(function(){var r=G.raid,p=r.player,b=null,bd=1e9;for(var i=0;i<r.containers.length;i++){var c=r.containers[i];if(c.kind==="body"||c.kind==="drop")continue;var d=Math.hypot(c.x-p.x,c.y-p.y);if(d<bd){bd=d;b=c;}}return b?{x:b.x,y:b.y,name:b.name,kind:b.kind,d:bd,search:b.search,n:b.inv.items.length}:null;})()';
     const EDGE = '(function(){var r=G.raid,p=r.player,m=r.map,w=m.w,h=m.h,c=[];for(var ty=0;ty<h;ty++)for(var tx=0;tx<w;tx++){if(tx>0&&ty>0&&tx<w-1&&ty<h-1)continue;if(m.solid[ty*w+tx])continue;var d=Math.hypot(tx+0.5-p.x,ty+0.5-p.y);if(d<4)continue;c.push({x:tx+0.5,y:ty+0.5,d:d});}c.sort(function(a,b){return a.d-b.d;});for(var i=0;i<c.length&&i<15;i++){var pa=m.findPath(p.x,p.y,c[i].x,c[i].y);if(pa&&pa.length){c[i].len=pa.length;return c[i];}}return null;})()';
 
+    const LAYOUT_DUMP = '(function(){var cs=getComputedStyle(document.documentElement),o={cell:cs.getPropertyValue("--cell").trim(),slot:cs.getPropertyValue("--slot").trim(),iw:innerWidth,ih:innerHeight,secs:[]};var ss=document.querySelectorAll("#scr-inv .cols > section");for(var i=0;i<ss.length;i++){var e=ss[i],r=e.getBoundingClientRect(),g=e.querySelector(".grid"),gr=g?g.getBoundingClientRect():null;o.secs.push({id:e.id||"",x:Math.round(r.left),y:Math.round(r.top),w:Math.round(r.width),h:Math.round(r.height),sh:e.scrollHeight,ch:e.clientHeight,grid:g?g.id:null,gx:gr?Math.round(gr.left):null,gy:gr?Math.round(gr.top):null,gw:gr?Math.round(gr.width):null,gh:gr?Math.round(gr.height):null,inView:gr?(gr.left>=-1&&gr.top>=-1&&gr.right<=innerWidth+1&&gr.bottom<=innerHeight+1):null});}return o;})()';
     // 装备上仓库里的冲锋枪 → 进图 → 走到撤离点 → 结算
     async function runExtract() {
       await tap('#scr-menu [data-act="stash"]');
@@ -365,6 +374,10 @@ async function main() {
       await runAbandon();
     } else if (SCEN === 'desk') {
       await runDesk();
+    } else if (SCEN === 'trade') {
+      await runTrade();
+    } else if (SCEN === 'layout') {
+      await runLayout();
     }
   // ———————————————————— 场景 ————————————————————
   async function runFull() {
@@ -403,12 +416,18 @@ async function main() {
     const s2 = await ev(STATE);
     await tEnd();
     note('左摇杆推到外圈 1.3 秒：体力 ' + s1.stam + ' → ' + s2.stam);
-    // 6. 右摇杆瞄准开火
+    // 6. 右摇杆只瞄准、不开火；按住「开火」按钮才开火
+    const a0 = await ev('G.raid.player.ang');
     await tStart([{ x: R.x, y: R.y, id: 2 }]); await tMove([{ x: R.x + 45, y: R.y, id: 2 }]);
-    await sleep(900);
+    await sleep(500);
+    const s3a = await ev(STATE), a1 = await ev('G.raid.player.ang');
+    await tEnd();
+    note('右摇杆右推 0.5 秒：朝向 ' + a0.toFixed(2) + ' → ' + a1.toFixed(2) + '，弹药 ' + s2.ammo + ' → ' + s3a.ammo + '（瞄准不该开火）');
+    const fb = await center('#tbFire');
+    await tStart([{ x: fb.x, y: fb.y, id: 2 }]); await sleep(900);
     const s3 = await ev(STATE);
     await tEnd();
-    note('右摇杆右推 0.9 秒：弹药 ' + s2.ammo + ' → ' + s3.ammo);
+    note('按住开火按钮 0.9 秒：弹药 ' + s3a.ammo + ' → ' + s3.ammo);
     await shot('05-after-fire');
     // 7. 走到最近的容器并搜索
     const box = await ev('(function(){var r=G.raid,p=r.player,b=null,bd=1e9;for(var i=0;i<r.containers.length;i++){var c=r.containers[i];if(c.kind==="body"||c.kind==="drop")continue;var d=Math.hypot(c.x-p.x,c.y-p.y);if(d<bd){bd=d;b=c;}}return b?{x:b.x,y:b.y,name:b.name,kind:b.kind,d:bd,search:b.search,n:b.inv.items.length}:null;})()');
@@ -420,21 +439,33 @@ async function main() {
     if (s4 && s4.near && !s4.over) {
       await tap('#tbInteract');
       await waitFor('#scr-inv', 12000);
-      await sleep(250);
+      await sleep(300);
       note('背包面板 ' + JSON.stringify(await layout('#scr-inv .sheet')));
-      await shot('07-loot');
-      const first = await center('#invLoot .it');
-      if (first) {
-        await tStart([{ x: first.x, y: first.y, id: 9 }]); await sleep(70); await tEnd();
+      await shot('07-loot');                                   // 搜索中：没翻出来的显示问号
+      await waitFor('#invLoot .it:not(.unk)', 8000);            // 等第一件翻出来
+      // 拖动：把翻出来的第一件拖进背包（边搜边拿）
+      const dp = await ev(DRAG_PTS);
+      if (dp) {
+        await tStart([{ x: dp.x0, y: dp.y0, id: 9 }]); await sleep(80);
+        for (let i = 1; i <= 6; i++) { await tMove([{ x: dp.x0 + (dp.x1 - dp.x0) * i / 6, y: dp.y0 + (dp.y1 - dp.y0) * i / 6, id: 9 }]); await sleep(40); }
+        await shot('08-dragging');
+        await tEnd(); await sleep(300);
+        note('拖动 ' + dp.id + ' 到背包：背包物品数 ' + (await ev('G.raid.player.bag.items.length')) + '，容器还剩 ' + (await ev('G.raid.lootOpen.inv.items.length')));
+      }
+      await shot('09-after-drag');
+      // 点第二件 → 菜单拿取
+      const second = await center('#invLoot .it:not(.unk)');
+      if (second) {
+        await tStart([{ x: second.x, y: second.y, id: 9 }]); await sleep(70); await tEnd();
         await waitFor('#itemmenu', 4000);
         await sleep(200);
-        await shot('08-itemmenu');
+        await shot('09b-itemmenu');
         await tapText('拿取', '#itemmenu');
         await sleep(250);
       }
       const s5 = await ev(STATE);
       note('拿取后 ' + JSON.stringify(s5));
-      await shot('09-after-take');
+      await shot('09c-after-take');
       await tap('#scr-inv [data-close="inv"]');
       await sleep(300);
     }
@@ -461,6 +492,64 @@ async function main() {
     }
   }
 
+  // 商人：买急救包 → 把仓库里的东西拖给商人 → 卖出全部物资
+  async function runTrade() {
+    await tap('#scr-menu [data-act="trader"]');
+    await waitFor('#scr-trader');
+    await sleep(300);
+    note('商人面板 ' + JSON.stringify(await layout('#scr-trader .sheet')));
+    note('商人各栏 ' + JSON.stringify(await ev(sect('#scr-trader'))));
+    await shot('50-trader');
+    const m0 = await ev('G.profile().money');
+    await tap('#trList .tr-row[data-id="medkit"]');
+    await waitFor('#itemmenu', 4000);
+    await shot('51-buy-menu');
+    await tapText('买 1', '#itemmenu');
+    await sleep(250);
+    note('买急救包：钱 ' + m0 + ' → ' + (await ev('G.profile().money')) + '，仓库急救包 ' + (await ev('G.inv.count(G.profile().stash,"medkit")')));
+    const d = await ev('(function(){var it=document.querySelector("#trGrid .it"),s=document.querySelector("#trShop");if(!it)return null;var a=it.getBoundingClientRect(),b=s.getBoundingClientRect();return {x0:a.left+a.width/2,y0:a.top+a.height/2,x1:b.left+b.width/2,y1:b.top+40,id:it._it.id};})()');
+    if (!d) throw new Error('仓库网格里没有物品');
+    const m1 = await ev('G.profile().money');
+    await tStart([{ x: d.x0, y: d.y0, id: 9 }]); await sleep(80);
+    for (let i = 1; i <= 6; i++) { await tMove([{ x: d.x0 + (d.x1 - d.x0) * i / 6, y: d.y0 + (d.y1 - d.y0) * i / 6, id: 9 }]); await sleep(40); }
+    await shot('52-drag-sell');
+    await tEnd(); await sleep(300);
+    note('拖动出售 ' + d.id + '：钱 ' + m1 + ' → ' + (await ev('G.profile().money')));
+    await shot('53-after-sell');
+    const m2 = await ev('G.profile().money');
+    await tap('#trSellAll'); await sleep(200); await tap('#trSellAll'); await sleep(300);
+    note('卖出全部物资：钱 ' + m2 + ' → ' + (await ev('G.profile().money')) + '，仓库剩 ' + (await ev('G.profile().stash.items.length')) + ' 件');
+    await tap('#scr-trader [data-close="trader"]');
+    await waitFor('#scr-menu');
+    note('回基地 ' + (await ev('document.querySelector("#me").textContent')));
+  }
+
+  // 布局：进图后直接站到最近的容器旁打开它，检查容器网格和背包网格是否同时完整可见
+  async function runLayout() {
+    await tap('#scr-menu [data-act="raid"]');
+    await waitFor('#hud');
+    await sleep(300);
+    await ev('(function(){var r=G.raid,p=r.player,b=null,bd=1e9,i,k;for(i=0;i<r.containers.length;i++){var c=r.containers[i];if(c.kind==="body"||c.kind==="drop")continue;var d=Math.hypot(c.x-p.x,c.y-p.y);if(d<bd){bd=d;b=c;}}var m=r.map;for(k=0;k<16;k++){var a=k*Math.PI/8,x=b.x+Math.cos(a)*0.8,y=b.y+Math.sin(a)*0.8;if(!m.solid[Math.floor(y)*m.w+Math.floor(x)]){p.x=x;p.y=y;break;}}return {x:p.x,y:p.y};})()');
+    await sleep(500);
+    await tap('#tbInteract');
+    await waitFor('#scr-inv', 12000);
+    await sleep(400);
+    note('背包面板 ' + JSON.stringify(await layout('#scr-inv .sheet')));
+    const d = await ev(LAYOUT_DUMP);
+    note('各栏 ' + JSON.stringify(d));
+    const bag = d.secs.filter(function (s) { return s.grid === 'invBag'; })[0], loot = d.secs.filter(function (s) { return s.grid === 'invLoot'; })[0];
+    note('背包网格完整可见=' + (bag ? bag.inView : 'n/a') + '，容器网格完整可见=' + (loot ? loot.inView : 'n/a'));
+    await shot('60-layout-' + W + 'x' + H);
+    // 最坏情况：最大的背包 6x10 + 最大的容器 5x5
+    await ev('(function(){var r=G.raid;r.player.bag=G.inv.make(6,10);r.lootOpen.inv=G.inv.make(5,5);G.ui.refresh();return 1;})()');
+    await sleep(300);
+    const d2 = await ev(LAYOUT_DUMP);
+    note('最坏情况 ' + JSON.stringify(d2));
+    const bag2 = d2.secs.filter(function (s) { return s.grid === 'invBag'; })[0], loot2 = d2.secs.filter(function (s) { return s.grid === 'invLoot'; })[0];
+    note('最坏情况：背包网格完整可见=' + (bag2 ? bag2.inView : 'n/a') + '，容器网格完整可见=' + (loot2 ? loot2.inView : 'n/a'));
+    await shot('61-layout-worst-' + W + 'x' + H);
+  }
+
   async function runAbandon() {
     await tap('#scr-menu [data-act="raid"]');
     await waitFor('#hud');
@@ -481,9 +570,8 @@ async function main() {
   // 桌面键鼠：仓库布局 → 进图 → 移动/冲刺/瞄准开火/换弹/切枪/背包/暂停 → 搜刮 → 地图边缘 → 放弃战局
   async function runDesk() {
     const WNAME = '(function(){var r=G.raid,p=r.player,w=r.weapons(p)[p.cur];return w?G.items[w.id].name:"空手";})()';
-    const sect = function (root) {
-      return '(function(){var o=[],ss=document.querySelectorAll(' + JSON.stringify(root + ' .cols > section') + ');for(var i=0;i<ss.length;i++){var e=ss[i],r=e.getBoundingClientRect();o.push({w:Math.round(r.width),h:Math.round(r.height),sh:e.scrollHeight,ch:e.clientHeight,sw:e.scrollWidth,cw:e.clientWidth});}return o;})()';
-    };
+    // 鼠标拖放：仓库里的头盔 → 头盔栏
+    const HELM = '(function(){var p=G.profile(),it=null,i;for(i=0;i<p.stash.items.length;i++)if(p.stash.items[i].id==="helmet")it=p.stash.items[i];if(!it)return null;var g=document.querySelector("#stGrid"),r=g.getBoundingClientRect(),c=(r.width-4)/p.stash.cols,s=document.querySelectorAll("#stSlots .slot")[3].getBoundingClientRect();return {x0:r.left+2+(it.x+0.5)*c,y0:r.top+2+(it.y+0.5)*c,x1:s.left+s.width/2,y1:s.top+s.height/2};})()';
     // 1. 菜单 → 仓库：量布局，把冲锋枪装到主武器栏
     await shot('40-desk-menu');
     await mClick('#scr-menu [data-act="stash"]');
@@ -492,6 +580,14 @@ async function main() {
     note('仓库面板 ' + JSON.stringify(await layout('#scr-stash .sheet')));
     note('仓库各栏 ' + JSON.stringify(await ev(sect('#scr-stash'))));
     await shot('41-desk-stash');
+    const hm = await ev(HELM);
+    if (hm) {
+      await mMove(hm.x0, hm.y0); await sleep(60); await mDown(); await sleep(60);
+      for (let i = 1; i <= 6; i++) { await mMove(hm.x0 + (hm.x1 - hm.x0) * i / 6, hm.y0 + (hm.y1 - hm.y0) * i / 6); await sleep(30); }
+      await shot('41a-desk-dragging');
+      await mUp(); await sleep(250);
+      note('鼠标把头盔拖到头盔栏：已装备=' + (await ev('!!G.profile().gear.helmet')));
+    }
     const smg = await ev(SMG_POS);
     if (!smg) throw new Error('仓库里没有冲锋枪');
     await mMove(smg.x, smg.y); await sleep(60); await mDown(); await sleep(70); await mUp(); await sleep(200);
@@ -558,10 +654,18 @@ async function main() {
     if (s4 && s4.near && !s4.over) {
       await keyTap('KeyE');
       await waitFor('#scr-inv', 12000);
-      await sleep(250);
+      await sleep(300);
       note('搜索面板 ' + JSON.stringify(await layout('#scr-inv .sheet')));
       await shot('46-desk-loot');
-      const first = await center('#invLoot .it');
+      await waitFor('#invLoot .it:not(.unk)', 8000);
+      const dp = await ev(DRAG_PTS);
+      if (dp) {
+        await mMove(dp.x0, dp.y0); await sleep(60); await mDown(); await sleep(60);
+        for (let i = 1; i <= 6; i++) { await mMove(dp.x0 + (dp.x1 - dp.x0) * i / 6, dp.y0 + (dp.y1 - dp.y0) * i / 6); await sleep(30); }
+        await mUp(); await sleep(250);
+        note('鼠标拖动 ' + dp.id + ' 到背包：背包物品数 ' + (await ev('G.raid.player.bag.items.length')));
+      }
+      const first = await center('#invLoot .it:not(.unk)');
       if (first) {
         await mMove(first.x, first.y); await sleep(60); await mDown(); await sleep(70); await mUp(); await sleep(200);
         await waitFor('#itemmenu', 4000);

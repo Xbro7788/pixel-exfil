@@ -44,6 +44,16 @@
       if (dx * dx + dy * dy <= 1 - r() * 0.28) g.fillRect(x, y, 1, 1);
     }
   }
+  // 整张图压暗并褪色（搜空的容器）
+  function tint(c, k, gray) {
+    const g = c.getContext('2d'), im = g.getImageData(0, 0, c.width, c.height), d = im.data;
+    for (let i = 0; i < d.length; i += 4) {
+      if (!d[i + 3]) continue;
+      const v = (d[i] + d[i + 1] + d[i + 2]) / 3;
+      d[i] = (d[i] * (1 - gray) + v * gray) * k; d[i + 1] = (d[i + 1] * (1 - gray) + v * gray) * k; d[i + 2] = (d[i + 2] * (1 - gray) + v * gray) * k;
+    }
+    g.putImageData(im, 0, 0);
+  }
 
   // ———————————————————— 地块 ————————————————————
   const TP = {
@@ -56,6 +66,7 @@
     8: ['#2f4229', '#293a24', '#364a2f', '#222f1f'],   // 地图外：近处（暗草）
     9: ['#1c261b', '#182018', '#202b1e', '#131a13']    // 地图外：远处（更暗）
   };
+  function inTile(x, y) { return Math.abs(x - 15.5) + 2 * Math.abs(y - 7.5) < 14.5; }
   const tileCache = {};
   A.tile = function (type, v) {
     const key = type + '_' + v;
@@ -72,27 +83,45 @@
           col = (pl * 7 + v) % 3 === 0 ? pal[2] : pal[0];
           if (u % 9 === 0) col = pal[3];
           else if ((x + 2 * j + pl * 11) % 23 === 0) col = pal[1];
-          else if (n < 0.06) col = pal[1];
+          else if (n < 0.04) col = pal[1];
         } else if (type === 7) {                // 瓷砖
           const u = Math.floor((x - 2 * j + 64) / 8), w2 = Math.floor((x + 2 * j) / 8);
           col = ((u + w2) & 1) ? pal[0] : pal[2];
           if ((x - 2 * j + 64) % 8 === 0 || (x + 2 * j) % 8 === 0) col = pal[3];
-          else if (n < 0.04) col = pal[1];
+          else if (n < 0.03) col = pal[1];
         } else if (type === 6) {                // 水泥：伸缩缝
           col = pal[0];
           if ((x - 2 * j + 64) % 16 === 0 || (x + 2 * j) % 16 === 0) col = pal[3];
-          else if (n < 0.1) col = pal[1]; else if (n < 0.16) col = pal[2];
+          else if (n < 0.05) col = pal[1]; else if (n < 0.085) col = pal[2];
         } else if (type === 3 || type === 4) {  // 公路中线
-          col = n < 0.1 ? pal[1] : n < 0.16 ? pal[2] : pal[0];
-          if (type === 3 ? Math.abs(2 * (j - 8) - (x - 16)) < 2 : Math.abs(2 * (j - 8) + (x - 16)) < 2) col = n < 0.15 ? '#a89f5e' : '#c9c06e';
-        } else {
-          col = n < 0.13 ? pal[1] : n < 0.22 ? pal[2] : pal[0];
-          if (type === 0 && n > 0.965) col = pal[3];
-          if (type === 2 && n > 0.97) col = pal[3];
+          col = n < 0.05 ? pal[1] : n < 0.08 ? pal[2] : pal[0];
+          const on = type === 3 ? Math.abs(2 * (j - 8) - (x - 16)) < 2 : Math.abs(2 * (j - 8) + (x - 16)) < 2;
+          if (on && n > 0.08) col = n < 0.2 ? '#a89f5e' : '#c9c06e';
+        } else if (type === 0) {                // 草：底色干净，细节靠下面的小草丛
+          col = n < 0.05 ? pal[1] : n < 0.085 ? pal[2] : pal[0];
+        } else if (type === 1) {                // 土
+          col = n < 0.045 ? pal[1] : n < 0.08 ? pal[2] : pal[0];
+        } else if (type === 2) {                // 沥青
+          col = n < 0.035 ? pal[1] : n < 0.06 ? pal[2] : pal[0];
+          if (n > 0.994) col = pal[3];
+        } else {                                // 地图外
+          col = n < 0.06 ? pal[1] : n < 0.1 ? pal[2] : pal[0];
         }
         g.fillStyle = col; g.fillRect(x, j, 1, 1);
       }
     }
+    const px = function (x, y, col) { if (inTile(x, y)) { g.fillStyle = col; g.fillRect(x, y, 1, 1); } };
+    for (let i = 0; i < 3; i++) {               // 草丛：三两笔的小「v」形
+      const x = 5 + Math.floor(r() * 22), y = 3 + Math.floor(r() * 10);
+      if (type === 0) { px(x, y + 1, pal[3]); px(x, y, pal[2]); px(x + 1, y - 1, pal[2]); px(x + 2, y, pal[2]); px(x + 1, y, pal[1]); }
+      else if (type === 1) { px(x, y, pal[2]); px(x + 1, y, pal[2]); px(x, y + 1, pal[3]); px(x + 1, y + 1, pal[3]); }   // 小石子
+      else if (type === 8) { px(x, y, pal[2]); px(x + 1, y - 1, pal[2]); }
+    }
+    if (type === 2 && v % 3 === 0) {            // 沥青裂缝
+      let x = 6 + Math.floor(r() * 8), y = 5 + Math.floor(r() * 5);
+      for (let i = 0; i < 7; i++) { px(x, y, pal[3]); if (r() < 0.5) x++; else y++; }
+    }
+    if (type === 0 && v === 3) { px(9 + Math.floor(r() * 12), 5 + Math.floor(r() * 5), '#e8e2c0'); }   // 偶尔一朵小白花
     return (tileCache[key] = c);
   };
 
@@ -110,27 +139,127 @@
       for (let y = t1; y < b1; y++) { g.fillStyle = col(face, face === 1 ? sx - sxL : sx - sxM, y - t1, b1 - t1); g.fillRect(ox + sx, oy + y, 1, 1); }
     }
   }
-  // 以格子原点为锚点的长方体精灵
-  function boxSprite(w, d, h, col) {
-    const sxL = -Math.round(d * 16), sxR = Math.round(w * 16);
-    const c = mk(sxR - sxL, h + 8 * (w + d) + 2), g = c.getContext('2d');
-    isoBox(g, -sxL, h, 0, 0, w, d, 0, h, col);
-    return { c: c, ox: sxL, oy: -h };
+  // 以占地远角（世界 (0,0)）为锚点的长方体精灵；pad 给高出/偏左的部分留位置
+  function boxSpriteDraw(w, d, h, pad, draw) {
+    const pl = pad || 0, sxL = -Math.round(d * 16) - pl, sxR = Math.round(w * 16);
+    const c = mk(sxR - sxL, h + 8 * (w + d) + 2 + pl), g = c.getContext('2d');
+    draw(g, -sxL, h + pl);
+    return { c: c, ox: sxL, oy: -h - pl };
   }
-  // 带描边的通用箱子，deco(face,u,v,vEnd) 可覆盖个别像素
-  function bakeBox(w, d, h, col, opened, deco) {
-    const dk = shade(col, 0.5), tm = opened ? 0.66 : 1;
+  function boxSprite(w, d, h, col) {
+    return boxSpriteDraw(w, d, h, 0, function (g, ox, oy) { isoBox(g, ox, oy, 0, 0, w, d, 0, h, col); });
+  }
+  // 合着的箱子，deco(face,u,v,vEnd) 可覆盖个别像素
+  function bakeBox(w, d, h, col, deco) {
+    const dk = shade(col, 0.5);
     return boxSprite(w, d, h, function (face, u, v, vEnd) {
       if (face === 0) {
-        if (v === 0 || v === vEnd - 1) return shade(col, 0.7 * tm);
+        if (v === 0 || v === vEnd - 1) return shade(col, 0.74);
         const o = deco ? deco(0, u, v, vEnd) : null;
-        return o || shade(col, 1.22 * tm);
+        return o || shade(col, 1.14);
       }
-      if (v === 0 || v === h - 1) return dk;
+      if (v === h - 1) return dk;
+      if (v === h - 2) return shade(col, 0.6);
+      if (v === 0) return shade(col, face === 1 ? 0.86 : 1.06);
       const o = deco ? deco(face, u, v, vEnd) : null;
-      return o || shade(col, (face === 1 ? 0.72 : 0.92) * (opened ? 0.85 : 1));
+      return o || shade(col, face === 1 ? 0.72 : 0.92);
     });
   }
+  // 掀开盖子的箱子：顶面是敞开的黑口子，盖子立在后沿
+  const GLINT = ['#c9cfe0', '#f2b84b', '#6fcf6a', '#5aa9f0', '#b47af0'];
+  function bakeOpenBox(w, d, h, col, deco, lidDeco) {
+    const dk = shade(col, 0.5), lh = 7, wpx = Math.round((w + d) * 16) - 1, r = U.rng(Math.round(w * 97 + h * 13));
+    return boxSpriteDraw(w, d, h, lh + 1, function (g, ox, oy) {
+      isoBox(g, ox, oy, 0, 0, w, d, 0, h, function (face, u, v, vEnd) {
+        if (face === 0) {
+          if (v === 0 || v === vEnd - 1 || u < 2 || u > wpx - 2) return shade(col, 0.98);     // 箱沿
+          if (v < 3 || u < 4) return shade(col, 0.2);                                          // 背光的内壁
+          return r() < 0.07 ? GLINT[Math.floor(r() * GLINT.length)] : shade(col, 0.34);        // 里面露出来的东西
+        }
+        if (v === h - 1) return dk;
+        if (v === h - 2) return shade(col, 0.6);
+        if (v === 0) return shade(col, face === 1 ? 0.86 : 1.06);
+        const o = deco ? deco(face, u, v, vEnd) : null;
+        return o || shade(col, face === 1 ? 0.72 : 0.92);
+      });
+      isoBox(g, ox, oy, 0, 0, w, 0.14, h, h + lh, function (face, u, v) {
+        if (face === 0) return shade(col, 1.18);
+        const o = face === 1 && lidDeco ? lidDeco(u, v) : null;
+        return o || shade(col, face === 1 ? 0.66 : 0.84);
+      });
+    });
+  }
+  // 开着门的高柜：正面是黑洞洞的内部，门板朝外打开
+  function bakeOpenTall(w, d, h, col, deco) {
+    const dk = shade(col, 0.5), fw = Math.round(w * 16), r = U.rng(Math.round(w * 31 + h * 7));
+    return boxSpriteDraw(w, d, h, 10, function (g, ox, oy) {
+      isoBox(g, ox, oy, 0, 0, w, d, 0, h, function (face, u, v, vEnd) {
+        if (face === 0) {
+          if (v === 0 || v === vEnd - 1) return shade(col, 0.74);
+          return shade(col, 1.14);
+        }
+        if (face === 1) {
+          if (u < 2 || u > fw - 3 || v < 2 || v > h - 3) return shade(col, 0.72);            // 门框
+          if (v % 6 === 5) return shade(col, 0.55);                                           // 层板
+          return r() < 0.05 ? GLINT[Math.floor(r() * GLINT.length)] : shade(col, 0.24);
+        }
+        if (v === h - 1) return dk;
+        if (v === h - 2) return shade(col, 0.6);
+        if (v === 0) return shade(col, 1.06);
+        const o = deco ? deco(face, u, v, vEnd) : null;
+        return o || shade(col, 0.92);
+      });
+      isoBox(g, ox, oy, -0.12, d, 0, d + 0.42, 0, h - 1, function (face, u, v) {              // 门板
+        if (v === h - 2) return dk;
+        return shade(col, face === 0 ? 1.12 : (face === 1 ? 0.6 : 0.82));
+      });
+    });
+  }
+
+  // ———————————————————— 影子 ————————————————————
+  // 光从右上来，影子朝屏幕左下（世界 +y 方向）落。w×d 的占地、高 h 像素 → 影子是 [0,w]×[0,d+h/40]
+  const shadowCache = {};
+  A.shadow = function (w, d, h) {
+    const key = w + '_' + d + '_' + h;
+    if (shadowCache[key]) return shadowCache[key];
+    const s = h / 40;
+    const x0 = -Math.ceil((d + s) * 16) - 1, x1 = Math.ceil(w * 16) + 1, y1 = Math.ceil((w + d + s) * 8) + 1;
+    const c = mk(x1 - x0, y1 + 1), g = c.getContext('2d');
+    g.fillStyle = '#000';
+    for (let py = 0; py <= y1; py++) for (let px = x0; px < x1; px++) {
+      const wx = ((px + 0.5) / 16 + (py + 0.5) / 8) / 2, wy = ((py + 0.5) / 8 - (px + 0.5) / 16) / 2;
+      if (wx < 0 || wx > w || wy < 0 || wy > d + s) continue;
+      if (wy > d + s - 0.16 && ((px + py) & 1)) continue;       // 末端用棋盘格收边
+      g.fillRect(px - x0, py, 1, 1);
+    }
+    return (shadowCache[key] = { c: c, ox: x0, oy: 0 });
+  };
+  const blobShCache = {};
+  A.blobShadow = function (rx, ry) {
+    const key = rx + '_' + ry;
+    if (blobShCache[key]) return blobShCache[key];
+    const c = mk(rx * 2 + 1, ry * 2 + 1), g = c.getContext('2d');
+    g.fillStyle = '#000';
+    for (let y = 0; y <= ry * 2; y++) for (let x = 0; x <= rx * 2; x++) {
+      const dx = (x - rx) / (rx + 0.5), dy = (y - ry) / (ry + 0.5);
+      if (dx * dx + dy * dy <= 1) g.fillRect(x, y, 1, 1);
+    }
+    return (blobShCache[key] = { c: c, ox: -rx - 3, oy: -ry + 2 });
+  };
+  let aoSprite = null;
+  A.ao = function () {                               // 墙根一圈压暗，让墙「坐」在地上
+    if (aoSprite) return aoSprite;
+    const e = 0.14, x0 = -20, c = mk(42, 24), g = c.getContext('2d');
+    g.fillStyle = '#000';
+    for (let py = -2; py < 22; py++) for (let px = x0; px < 22; px++) {
+      const wx = ((px + 0.5) / 16 + (py + 0.5) / 8) / 2, wy = ((py + 0.5) / 8 - (px + 0.5) / 16) / 2;
+      if (wx < -e || wx > 1 + e || wy < -e || wy > 1 + e) continue;
+      const dx = Math.max(-e - wx, wx - 1 - e, 0), dy = Math.max(-e - wy, wy - 1 - e, 0);
+      if (dx > e * 0.45 && dy > e * 0.45) continue;
+      g.fillRect(px - x0, py + 2, 1, 1);
+    }
+    return (aoSprite = { c: c, ox: x0, oy: -2 });
+  };
 
   // ———————————————————— 墙 ————————————————————
   A.HW = 22;
@@ -140,31 +269,43 @@
     3: { top: '#8f9aa3', left: '#56626b', right: '#6c7983', mortar: '#48525a' }    // 铁皮
   };
   const wallCache = {};
-  A.wall = function (mat) {
-    if (wallCache[mat]) return wallCache[mat];
+  // mask：四邻有没有墙（1 西 2 东 4 北 8 南）。有邻墙的那条边不描边，连成一片的墙顶就是整块的
+  A.wall = function (mat, mask) {
+    mask = mask || 0;
+    const key = mat + '_' + mask;
+    if (wallCache[key]) return wallCache[key];
     const P = WALL[mat], h = A.HW, r = U.rng(mat * 77 + 3);
-    const s = boxSprite(1, 1, h, function (face, u, v) {
-      if (face === 0) return r() < 0.07 ? shade(P.top, 0.93) : P.top;
+    const s = boxSprite(1, 1, h, function (face, u, v, vEnd) {
+      if (face === 0) {
+        const left = u < 16;
+        if (v === 0 && ((left && !(mask & 1)) || (!left && !(mask & 4)))) return shade(P.top, 0.68);
+        if (v === vEnd - 1 && ((left && !(mask & 8)) || (!left && !(mask & 2)))) return shade(P.top, 0.8);
+        if (v === 1 && ((left && !(mask & 1)) || (!left && !(mask & 4)))) return shade(P.top, 1.08);
+        return r() < 0.05 ? shade(P.top, 0.95) : P.top;
+      }
       const base = face === 1 ? P.left : P.right;
       let c = base;
       if (mat === 1) {                       // 砖
-        const row = Math.floor(v / 4), off = (row & 1) * 4;
+        const row = Math.floor(v / 4), off = (row & 1) * 4, bi = Math.floor((u + off) / 8);
         if (v % 4 === 3 || (u + off) % 8 === 7) c = P.mortar;
-        else if ((Math.floor((u + off) / 8) * 5 + row * 3) % 7 === 0) c = shade(base, 1.13);
-        else if (r() < 0.05) c = shade(base, 0.9);
+        else if ((bi * 5 + row * 3) % 7 === 0) c = shade(base, 1.12);
+        else if ((bi * 3 + row * 5) % 9 === 0) c = shade(base, 0.9);
       } else if (mat === 2) {                // 混凝土
-        if (v === h - 1) c = P.mortar;
-        else if (u === 15) c = shade(base, 0.86);
-        else if (r() < 0.07) c = shade(base, 0.93);
+        if (u === 15) c = shade(base, 0.86);
+        else if (v === 10) c = shade(base, 0.9);
+        else if (r() < 0.06) c = shade(base, 0.94);
       } else {                               // 铁皮：竖向波纹 + 锈点
         if (u % 4 === 3) c = P.mortar;
-        else if (v === 0) c = shade(base, 1.18);
+        else if (u % 4 === 0) c = shade(base, 1.1);
         else if (r() < 0.035) c = '#7a5a44';
       }
-      if (v === h - 1) c = shade(c, 0.78);
+      if (v === 0) c = shade(c, 1.16);       // 顶沿受光
+      else if (v === h - 1) c = shade(c, 0.6);
+      else if (v === h - 2) c = shade(c, 0.74);
+      else if (v === h - 3) c = shade(c, 0.88);
       return c;
     });
-    return (wallCache[mat] = s);
+    return (wallCache[key] = s);
   };
 
   // ———————————————————— 野外道具 ————————————————————
@@ -181,6 +322,7 @@
       g.fillStyle = r() < 0.5 ? cols[2] : cols[1];
       g.fillRect(4 + Math.floor(r() * 18), 7 + Math.floor(r() * 16), 2, 1);
     }
+    g.fillStyle = '#86a867'; g.fillRect(8, 10, 2, 1); g.fillRect(11, 8, 1, 1);
     return { c: c, ox: -16, oy: -34 };
   }
   function bakePine(v) {
@@ -195,6 +337,7 @@
         g.fillStyle = cols[1]; g.fillRect(15 - hw, top + y, Math.max(1, hw), 1);
         g.fillStyle = cols[2]; g.fillRect(15 - hw, top + y, Math.max(1, Math.round(hw * 0.4)), 1);
       }
+      g.fillStyle = '#4d7a5a'; g.fillRect(13 - L, top + 9, 2, 1);
     }
     return { c: c, ox: -15, oy: -36 };
   }
@@ -204,6 +347,7 @@
     blob(g, 10, 9, 8.5, 5.5, cols[0], r);
     blob(g, 9, 8, 6.5, 4, cols[1], r);
     blob(g, 7, 6.5, 4, 2.5, cols[2], r);
+    g.fillStyle = '#86a867'; g.fillRect(5, 5, 2, 1);
     return { c: c, ox: -10, oy: -8 };
   }
   function bakeRock(v) {
@@ -212,6 +356,7 @@
     blob(g, 9, 8, 6.5, 4, '#7a7f87', r);
     blob(g, 7, 6.5, 3.5, 2, '#9a9fa6', r);
     g.fillStyle = '#44474d'; g.fillRect(4, 12, 12, 1);
+    g.fillStyle = '#b9bec4'; g.fillRect(6, 5, 2, 1);
     return { c: c, ox: -10, oy: -8 };
   }
   function bakeBarrel(v) {
@@ -288,6 +433,21 @@
     else s = { c: mk(2, 2), ox: 0, oy: 0 };
     return (propCache[key] = s);
   };
+  const pshCache = {};
+  A.propShadow = function (kind, horiz) {
+    const key = kind + (horiz ? 'h' : 'v');
+    if (pshCache[key]) return pshCache[key];
+    let s;
+    if (kind === 'tree') s = A.blobShadow(10, 5);
+    else if (kind === 'pine') s = A.blobShadow(8, 4);
+    else if (kind === 'bush' || kind === 'rock') s = A.blobShadow(8, 4);
+    else if (kind === 'barrel') s = A.blobShadow(6, 3);
+    else if (kind === 'sandbag') s = A.shadow(0.92, 0.92, 8);
+    else if (kind === 'pcrate') s = A.shadow(0.82, 0.82, 11);
+    else if (kind === 'car') s = horiz ? A.shadow(2, 1, 15) : A.shadow(1, 2, 15);
+    else s = A.blobShadow(4, 2);
+    return (pshCache[key] = s);
+  };
 
   // ———————————————————— 人物 ————————————————————
   const PAL = {
@@ -299,8 +459,8 @@
   };
   A.PAL = PAL;
   const humCache = {};
-  A.human = function (who, dir, frame) {
-    const key = who + dir + '_' + frame;
+  A.human = function (who, dir, frame, bag) {
+    const key = who + dir + '_' + frame + (bag ? 'b' : '');
     if (humCache[key]) return humCache[key];
     const P = PAL[who], c = mk(28, 34), g = c.getContext('2d');
     const cx = 14, fy = 30, a = dir * Math.PI / 4, wx = Math.cos(a), wy = Math.sin(a);
@@ -324,10 +484,19 @@
     // 躯干
     const td = shade(P.top, 0.76);
     R(-3, -14, 6, 8, P.top);
-    if (toward > 0.5) { R(-3, -14, 1, 7, td); R(2, -14, 1, 7, td); Px(0, -13, td); Px(0, -12, td); }
-    else if (toward < -0.5) { R(-3, -14, 1, 7, td); R(2, -14, 1, 7, td); }
-    else if (vx > 0) R(-3, -14, 2, 7, td);
-    else R(1, -14, 2, 7, td);
+    R(-3, -14, 6, 1, shade(P.top, 1.18));                       // 肩线受光
+    if (toward > 0.5) { R(-3, -13, 1, 6, td); R(2, -13, 1, 6, td); Px(0, -13, td); Px(0, -12, td); }
+    else if (toward < -0.5) { R(-3, -13, 1, 6, td); R(2, -13, 1, 6, td); }
+    else if (vx > 0) R(-3, -13, 2, 6, td);
+    else R(1, -13, 2, 6, td);
+    // 背包：背对镜头时整只压在背上，侧身时露出一截，正面只看得见背带
+    if (bag) {
+      const b1 = '#8a5a34', b2 = '#5e3c22', b3 = '#a8743f';
+      if (toward < -0.5 && !side) { R(-3, -14, 6, 6, b1); R(-3, -14, 6, 1, b3); R(-3, -9, 6, 1, b2); Px(0, -11, b3); }
+      else if (dir === 6 || dir === 3) { R(2, -14, 2, 6, b1); R(2, -14, 2, 1, b3); Px(3, -9, b2); }
+      else if (dir === 7 || dir === 5) { R(-4, -14, 2, 6, b1); R(-4, -14, 2, 1, b3); Px(-4, -9, b2); }
+      else { R(-2, -13, 1, 5, b2); R(1, -13, 1, 5, b2); }
+    }
     if (P.vest) {
       R(-3, -13, 6, 5, P.vest);
       R(-3, -13, 1, 5, shade(P.vest, 0.8)); R(2, -13, 1, 5, shade(P.vest, 0.8));
@@ -364,6 +533,7 @@
       R(-2, -22, 5, 2, P.hat);
       if (P.cap) {
         R(-2, -22, 5, 2, P.cap);
+        R(-2, -22, 5, 1, shade(P.cap, 1.22));
         const brim = shade(P.cap, 0.72);
         if (dir === 1) R(-2, -20, 5, 1, brim);
         else if (dir === 0) R(1, -20, 3, 1, brim);
@@ -406,51 +576,115 @@
   };
 
   // ———————————————————— 容器 ————————————————————
+  // [宽, 深, 高]；opened 决定画合着还是开着，empty 决定要不要褪色
+  A.contDim = {
+    crate: [0.82, 0.82, 11], toolbox: [0.74, 0.46, 7], medbag: [0.62, 0.52, 7], locker: [0.7, 0.5, 20],
+    wcrate: [1.0, 0.5, 8], safe: [0.7, 0.6, 13], office: [0.7, 0.5, 17], body: [0.5, 0.4, 4], drop: [0.6, 0.5, 6]
+  };
+  const TALL = { locker: 1, safe: 1, office: 1 };
+  const CD = {
+    crate: {
+      col: '#9a7a4e',
+      deco: function (f, u, v) {
+        if (f === 0) return (u + v) % 6 === 0 ? '#9a7a4e' : null;
+        if (f === 1 && u > 3 && u < 10 && v > 2 && v < 7) return (u + v) % 2 ? '#d9b84a' : '#6b5330';
+        return v % 4 === 2 ? '#6f5a3a' : null;
+      },
+      lid: function (u, v) { return (u + v) % 5 === 0 ? '#6f5a3a' : null; }
+    },
+    toolbox: {
+      col: '#b23a3a',
+      deco: function (f, u, v) {
+        if (f === 0 && u > 6 && u < 13 && v > 1 && v < 4) return '#2a2c33';
+        return v === 3 ? '#7a2424' : null;
+      },
+      lid: function (u, v) { return u > 5 && u < 11 && v > 0 && v < 3 ? '#2a2c33' : null; }
+    },
+    medbag: {
+      col: '#d9dde4',
+      deco: function (f, u, v, vEnd) {
+        if (f === 0) { const du = u - 8, dv = v - (vEnd >> 1); return (Math.abs(du) <= 1 && Math.abs(dv) <= 2) || (Math.abs(du) <= 3 && Math.abs(dv) <= 1) ? '#d8434b' : null; }
+        return v === 2 ? '#aeb4bd' : null;
+      },
+      lid: function (u, v) { const du = u - 5, dv = v - 3; return (Math.abs(du) <= 1 && Math.abs(dv) <= 2) || (Math.abs(du) <= 2 && Math.abs(dv) <= 1) ? '#d8434b' : null; }
+    },
+    wcrate: {
+      col: '#56683f',
+      deco: function (f, u, v) {
+        if (v === 3) return '#7d9160';
+        if (f === 2 && (u === 4 || u === 11) && v > 3 && v < 6) return '#c9d2da';
+        return null;
+      },
+      lid: function (u, v) { return v === 3 ? '#7d9160' : null; }
+    },
+    locker: {
+      col: '#5f7386',
+      deco: function (f, u, v) {
+        if (f === 1) { if (u === 5) return '#3a4956'; if ((v === 4 || v === 6 || v === 8) && u > 1 && u < 5) return '#3a4956'; if (v === 10 && u > 6 && u < 10) return '#c9d2da'; }
+        return null;
+      }
+    },
+    safe: {
+      col: '#4a4e57',
+      deco: function (f, u, v) {
+        if (f === 1) { if (u > 2 && u < 6 && v > 4 && v < 8) return (u === 4 && v === 6) ? '#22242a' : '#d9b84a'; if (u === 8 && v > 5 && v < 9) return '#a9b0bc'; }
+        return null;
+      }
+    },
+    office: {
+      col: '#b8a67a',
+      deco: function (f, u, v) {
+        if (f === 1) { if (v === 5 || v === 11) return '#7d6f4d'; if ((v === 2 || v === 8 || v === 14) && u > 3 && u < 8) return '#5e5438'; }
+        return null;
+      }
+    }
+  };
+  function bakeDrop() {
+    const c = mk(22, 14), g = c.getContext('2d'), r = U.rng(77);
+    blob(g, 11, 8, 9, 5, '#3f4a3a', r);
+    blob(g, 10, 7, 7, 3.5, '#56624d', r);
+    g.fillStyle = '#2a2f27'; g.fillRect(7, 4, 1, 8); g.fillRect(14, 4, 1, 8);
+    g.fillStyle = '#8a8f84'; g.fillRect(10, 3, 2, 2);
+    outline(c, '#16181d');
+    return { c: c, ox: -11, oy: -8 };
+  }
   const contCache = {};
-  A.container = function (kind, opened, who) {
-    const key = kind + (opened ? 'o' : 'c') + (who || '');
+  A.container = function (kind, opened, who, empty) {
+    const key = kind + (opened ? 'o' : 'c') + (empty ? 'e' : '') + (who || '');
     if (contCache[key]) return contCache[key];
     let s;
-    if (kind === 'crate') s = bakeBox(0.82, 0.82, 11, '#9a7a4e', opened, function (f, u, v) {
-      if (f === 0) return (u + v) % 6 === 0 ? shade('#9a7a4e', 1.0) : null;
-      if (f === 1 && u > 3 && u < 10 && v > 2 && v < 7) return (u + v) % 2 ? '#d9b84a' : '#6b5330';
-      return v % 4 === 2 ? shade('#9a7a4e', 0.66) : null;
-    });
-    else if (kind === 'toolbox') s = bakeBox(0.74, 0.46, 7, '#b23a3a', opened, function (f, u, v) {
-      if (f === 0 && u > 6 && u < 13 && v > 1 && v < 4) return '#2a2c33';
-      return v === 3 ? '#7a2424' : null;
-    });
-    else if (kind === 'medbag') s = bakeBox(0.62, 0.52, 7, '#d9dde4', opened, function (f, u, v, vEnd) {
-      if (f === 0) { const du = u - 8, dv = v - (vEnd >> 1); return (Math.abs(du) <= 1 && Math.abs(dv) <= 2) || (Math.abs(du) <= 3 && Math.abs(dv) <= 1) ? '#d8434b' : null; }
-      return null;
-    });
-    else if (kind === 'locker') s = bakeBox(0.7, 0.5, 20, '#5f7386', opened, function (f, u, v) {
-      if (f === 1) { if (u === 5) return '#3a4956'; if ((v === 4 || v === 6 || v === 8) && u > 1 && u < 5) return '#3a4956'; if (v === 10 && u > 6 && u < 10) return '#c9d2da'; }
-      return null;
-    });
-    else if (kind === 'wcrate') s = bakeBox(1.0, 0.5, 8, '#56683f', opened, function (f, u, v) {
-      if (v === 3) return '#7d9160';
-      if (f === 2 && (u === 4 || u === 11) && v > 3 && v < 6) return '#c9d2da';
-      return null;
-    });
-    else if (kind === 'safe') s = bakeBox(0.7, 0.6, 13, '#4a4e57', opened, function (f, u, v) {
-      if (f === 1) { if (u > 2 && u < 6 && v > 4 && v < 8) return (u === 4 && v === 6) ? '#22242a' : '#d9b84a'; if (u === 8 && v > 5 && v < 9) return '#a9b0bc'; }
-      return null;
-    });
-    else if (kind === 'office') s = bakeBox(0.7, 0.5, 17, '#b8a67a', opened, function (f, u, v) {
-      if (f === 1) { if (v === 5 || v === 11) return '#7d6f4d'; if ((v === 2 || v === 8 || v === 14) && u > 3 && u < 8) return '#5e5438'; }
-      return null;
-    });
-    else if (kind === 'drop') {
-      const c = mk(22, 14), g = c.getContext('2d'), r = U.rng(77);
-      blob(g, 11, 8, 9, 5, '#3f4a3a', r);
-      blob(g, 10, 7, 7, 3.5, '#56624d', r);
-      g.fillStyle = '#2a2f27'; g.fillRect(7, 4, 1, 8); g.fillRect(14, 4, 1, 8);
-      g.fillStyle = '#8a8f84'; g.fillRect(10, 3, 2, 2);
-      outline(c, '#16181d');
-      s = { c: c, ox: -11, oy: -8 };
-    } else s = A.corpse(who || 'scav0');
+    if (kind === 'body') s = A.corpse(who || 'scav0');
+    else if (kind === 'drop') s = bakeDrop();
+    else {
+      const d = A.contDim[kind], cd = CD[kind];
+      if (!opened) s = bakeBox(d[0], d[1], d[2], cd.col, cd.deco);
+      else if (TALL[kind]) s = bakeOpenTall(d[0], d[1], d[2], cd.col, cd.deco);
+      else s = bakeOpenBox(d[0], d[1], d[2], cd.col, cd.deco, cd.lid);
+      if (empty) tint(s.c, 0.66, 0.4);
+    }
     return (contCache[key] = s);
+  };
+
+  // ———————————————————— 商人头像（20x20） ————————————————————
+  A.portrait = function (id) {
+    const c = mk(20, 20), g = c.getContext('2d');
+    const R = function (x, y, w, h, col) { g.fillStyle = col; g.fillRect(x, y, w, h); };
+    R(3, 14, 14, 6, '#5b6b4a');              // 外套
+    R(3, 14, 14, 1, '#73865f');
+    R(8, 14, 4, 6, '#3f4a36');               // 领口
+    R(7, 12, 6, 2, '#c99a78');               // 脖子
+    R(6, 4, 8, 9, '#d6a57e');                // 脸
+    R(6, 4, 1, 9, '#c08e6a');
+    R(6, 10, 8, 3, '#9aa0a6');               // 络腮胡
+    R(8, 11, 4, 1, '#5a4a3a');
+    R(9, 8, 2, 2, '#c08e6a');                // 鼻子
+    R(8, 7, 1, 1, '#1e1a1a'); R(11, 7, 1, 1, '#1e1a1a');
+    R(7, 6, 2, 1, '#5a4a3a'); R(10, 6, 2, 1, '#5a4a3a');
+    R(5, 2, 10, 3, '#3a3f4a');               // 鸭舌帽
+    R(6, 2, 8, 1, '#56637a');
+    R(5, 4, 11, 1, '#2a2e36');
+    outline(c, '#16181d');
+    return c.toDataURL();
   };
 
   // ———————————————————— 物品图标（16x16） ————————————————————

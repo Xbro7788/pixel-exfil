@@ -99,6 +99,37 @@
   };
   Inv.slotOf = function (id) { return G.items[id].slot || null; };
 
+  // —— 商人：买卖
+  G.buyPrice = function (id) { return Math.round(G.items[id].price * G.traders.zhou.markup); };
+  G.sellPrice = function (it) { return Math.round(G.itemValue(it) * G.P.sell); };
+  G.newTraderState = function () {
+    const t = {};
+    for (const k in G.traders) { t[k] = {}; G.traders[k].stock.forEach(function (s) { t[k][s[0]] = s[1]; }); }
+    return t;
+  };
+  // 买 n 个：钱够、货架有货、仓库放得下才成交；成功返回 null，否则返回原因
+  G.traderBuy = function (pr, id, n) {
+    const st = pr.trader.zhou, d = G.items[id];
+    if (!d || !G.traders.zhou.stock.some(function (s) { return s[0] === id; })) return '没有这件货';
+    n = d.stack > 1 ? Math.max(1, Math.floor(n)) : 1;
+    if ((st[id] || 0) < n) return '没货了';
+    const cost = G.buyPrice(id) * n;
+    if (pr.money < cost) return '钱不够';
+    if (!Inv.add(pr.stash, G.item(id, n))) return '仓库放不下了';
+    pr.money -= cost; st[id] -= n;
+    return null;
+  };
+  // 卖掉一件（where：stash / pockets / secure / 装备栏名），返回到手的钱
+  G.traderSell = function (pr, it, where) {
+    const v = G.sellPrice(it);
+    pr.money += v; pr.stats.earned += v;
+    if (where === 'stash') Inv.remove(pr.stash, it);
+    else if (where === 'pockets') Inv.remove(pr.pockets, it);
+    else if (where === 'secure') Inv.remove(pr.secure, it);
+    else pr.gear[where] = null;
+    return v;
+  };
+
   // 新档案：开局给一把手枪、一个背包和少量物资
   G.newProfile = function () {
     const p = {
@@ -109,7 +140,8 @@
       secure: Inv.make(G.P.secure[0], G.P.secure[1]),
       skills: { stamina: 0, strength: 0, shooting: 0, search: 0, medicine: 0, stealth: 0 },
       stats: { raids: 0, survived: 0, kills: 0, deaths: 0, earned: 0 },
-      settings: { sfx: 0.7, shake: true, assist: true }
+      settings: { sfx: 0.7, shake: true, assist: true },
+      trader: G.newTraderState()
     };
     p.gear.primary = G.item('w_pistol');
     p.gear.backpack = G.item('bp_small');

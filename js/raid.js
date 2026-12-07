@@ -68,11 +68,33 @@
     const c = {
       kind: kind, name: cd.name, x: x, y: y, inv: Inv.make(cd.grid[0], cd.grid[1]),
       opened: false, seen: false, vis: false, who: who || null, search: cd.search,
-      solid: kind !== 'body' && kind !== 'drop'
+      solid: kind !== 'body' && kind !== 'drop', total: 0, revDur: 0.6, revT: 0, counted: false
     };
-    for (let i = 0; i < items.length; i++) Inv.add(c.inv, items[i]);
+    const open = kind === 'drop';                 // 丢弃的包裹本来就是敞着的
+    for (let i = 0; i < items.length; i++) { items[i].hidden = !open; Inv.add(c.inv, items[i]); }
+    c.total = c.inv.items.length;
+    c.revDur = c.total > 0 ? U.clamp(c.search / c.total, 0.4, 1.2) : 0;   // 每翻出一件要多久
+    c.opened = open;
     this.containers.push(c);
     return c;
+  };
+  // 还有几件没翻出来
+  P.unrevealed = function (c) {
+    let n = 0;
+    for (let i = 0; i < c.inv.items.length; i++) if (c.inv.items[i].hidden) n++;
+    return n;
+  };
+  // 翻出下一件：便宜的先出，最值钱的留到最后
+  P.revealOne = function (c) {
+    let best = null;
+    for (let i = 0; i < c.inv.items.length; i++) {
+      const it = c.inv.items[i];
+      if (it.hidden && (!best || G.itemValue(it) < G.itemValue(best))) best = it;
+    }
+    if (!best) return false;
+    best.hidden = false; best.fresh = true;
+    G.emit('reveal', best, c);
+    return true;
   };
 
   // ———————————————————— 主循环 ————————————————————
@@ -145,15 +167,17 @@
 
     // —— 进行中的动作
     if (p.searching) {
-      const s = p.searching;
+      const c = p.searching.c;
       if (Math.hypot(inp.mx, inp.my) > 0.25 || inp.fire) this.cancelSearch();
       else {
-        s.t += dt;
-        if (s.t >= s.dur) {
-          p.searching = null; s.c.opened = true; this.stats.looted++;
-          this.lootOpen = s.c;
-          G.emit('searchDone', s.c);
-          G.ui.openLoot(s.c);
+        c.revT += dt;
+        if (c.revT >= c.revDur) {
+          c.revT = 0;
+          if (!this.revealOne(c) || this.unrevealed(c) === 0) {   // 最后一件也翻出来了
+            p.searching = null;
+            if (!c.counted) { c.counted = true; this.stats.looted++; }
+            G.emit('searchDone', c);
+          }
         }
       }
     }
@@ -203,6 +227,8 @@
       if (Math.hypot(wx - p.x, wy - p.y) > 0.25) p.ang = Math.atan2(wy - p.y, wx - p.x);
     } else if (inp.aim) {
       p.ang = this.assist(Math.atan2(inp.ay, inp.ax), wd ? wd.range : 10, 0.38);
+    } else if (inp.fireDir) {
+      p.ang = this.assist(Math.atan2(inp.fireDir.y, inp.fireDir.x), wd ? wd.range : 10, 0.3);
     } else if (inp.fire) {
       const t = this.autoTarget(wd ? wd.range : 10);
       if (t) p.ang = Math.atan2(t.y - p.y, t.x - p.x);
@@ -522,11 +548,17 @@
   };
   P.interact = function () {
     const p = this.player, c = this.near;
-    if (!c || p.searching || p.using) return false;
-    if (c.opened) { this.lootOpen = c; G.ui.openLoot(c); G.emit('open'); return true; }
+    if (!c || p.using) return false;
+    if (p.searching && p.searching.c === c) return false;
     p.reloading = null;
-    p.searching = { c: c, t: 0, dur: c.search };
-    G.emit('searchStart', c);
+    c.opened = true;                              // 盖子当场打开，里面的东西一件一件翻出来
+    this.lootOpen = c;
+    G.ui.openLoot(c);
+    if (this.unrevealed(c) > 0) { p.searching = { c: c }; G.emit('searchStart', c); }
+    else {
+      if (!c.counted) { c.counted = true; this.stats.looted++; }
+      G.emit('open');
+    }
     return true;
   };
   P.cancelSearch = function () { this.player.searching = null; G.emit('searchCancel'); };
@@ -538,17 +570,26 @@
     if (Inv.add(p.pockets, it)) return 'pockets';
     return null;
   };
-  P.take = function (c, it) {
+  P.take = function (c, it, quiet) {
     const p = this.player;
-    if (this.carryKg() + G.itemKg(it) > G.P.hardKg + 6) { G.ui.toast('太重了，带不动'); G.emit('deny'); return false; }
+    const no = function (msg) { if (!quiet) { G.ui.toast(msg); G.emit('deny'); } return false; };
+    if (it.hidden) return no('还没翻出来');
+    if (this.carryKg() + G.itemKg(it) > G.P.hardKg + 6) return no('太重了，带不动');
     Inv.remove(c.inv, it);
-    if (!this.stow(it)) { Inv.add(c.inv, it); G.ui.toast('背包已满'); G.emit('deny'); return false; }
+    if (!this.stow(it)) { Inv.add(c.inv, it); return no('背包已满'); }
     this.stats.value += G.itemValue(it);
     G.emit('pickup', it);
     return true;
   };
+  P.takeAll = function (c) {
+    const list = c.inv.items.slice();
+    let n = 0;
+    for (let i = 0; i < list.length; i++) if (!list[i].hidden && this.take(c, list[i], true)) n++;
+    return n;
+  };
   P.takeSecure = function (c, it) {
     const p = this.player;
+    if (it.hidden) { G.ui.toast('还没翻出来'); G.emit('deny'); return false; }
     Inv.remove(c.inv, it);
     if (!Inv.add(p.secure, it)) { Inv.add(c.inv, it); G.ui.toast('保险箱放不下'); G.emit('deny'); return false; }
     this.stats.value += G.itemValue(it);
@@ -631,7 +672,7 @@
       if (o.kind === 'drop' && Math.hypot(o.x - p.x, o.y - p.y) < 1.2) { c = o; break; }
     }
     if (!c) c = this.addContainer('drop', p.x, p.y, [], null);
-    c.opened = true; c.seen = true; c.vis = true;
+    c.seen = true; c.vis = true; it.hidden = false;
     if (!Inv.add(c.inv, it)) { if (!c.inv.items.length) this.containers.pop(); this.stow(it) || Inv.add(inv, it); G.ui.toast('包裹放不下'); return false; }
     G.emit('drop');
     return true;
@@ -674,7 +715,10 @@
   P.hud = function () {
     const p = this.player, w = this.weapons(p)[p.cur], wd = w ? G.items[w.id] : null;
     let act = null;
-    if (p.searching) act = { label: '搜索 ' + p.searching.c.name, k: p.searching.t / p.searching.dur };
+    if (p.searching) {
+      const c = p.searching.c, left = this.unrevealed(c);
+      act = { label: '搜索 ' + c.name + '  ' + (c.total - left) + '/' + c.total, k: U.clamp((c.total - left - 1 + c.revT / (c.revDur || 1)) / c.total, 0, 1) };
+    }
     else if (p.using) act = { label: '使用 ' + G.items[p.using.it.id].name, k: p.using.t / p.using.dur };
     else if (p.reloading) act = { label: '换弹', k: p.reloading.t / p.reloading.dur };
     return {
@@ -684,6 +728,7 @@
       bandage: Inv.count(p.pockets, 'bandage') + Inv.count(p.bag, 'bandage'),
       medkit: Inv.count(p.pockets, 'medkit') + Inv.count(p.bag, 'medkit'),
       time: this.time, act: act, near: this.near, nearOpened: this.near && this.near.opened,
+      nearLeft: this.near ? this.unrevealed(this.near) : 0, searching: !!p.searching,
       extract: this.extractAt, extractT: this.extractT, ang: p.ang
     };
   };

@@ -5,10 +5,10 @@
   const $ = function (id) { return document.getElementById(id); };
   const UI = G.ui = {};
 
-  let raid = null, cur = 'menu', helpFrom = 'menu', invOpen = false, lootOpen = false;
+  let raid = null, cur = 'menu', helpFrom = 'menu', invOpen = false, lootOpen = false, refreshPending = false;
   let toastTimer = 0, hurtA = 0, abandonArmed = false, raidArmed = 0;
   let exRows = [], compassMarks = [], labels = [];
-  const cache = {}, SCREENS = ['menu', 'stash', 'result', 'pause', 'help', 'inv'];
+  const cache = {}, SCREENS = ['menu', 'stash', 'trader', 'result', 'pause', 'help', 'inv'];
 
   function txt(id, v) { if (cache[id] !== v) { cache[id] = v; $(id).textContent = v; } }
   function html(id, v) { if (cache[id] !== v) { cache[id] = v; $(id).innerHTML = v; } }
@@ -32,6 +32,7 @@
     UI.itemMenu(null);
     if (name === 'menu') renderMenu();
     if (name === 'stash') renderStash();
+    if (name === 'trader' && G.trader) G.trader.render();
   };
   UI.invOpen = function () { return invOpen; };
 
@@ -73,7 +74,7 @@
   // ———————————————————— 网格与装备栏 ————————————————————
   // 面板里左栏（装备栏/口袋/保险箱）宽度固定，其余网格并排；按可用宽度算格子大小
   let cellPx = 44, slotPx = 64;
-  function fitLayout(gridCols) {
+  function fitLayout(gridCols, fixedW) {
     const w = root.innerWidth, n = gridCols.length;
     slotPx = w >= 900 ? 64 : (w >= 700 ? 52 : (w >= 600 ? 46 : 40));
     let sum = 0;
@@ -81,7 +82,7 @@
     // 按面板内容区的实测宽度算：窗口两侧各有 8px 边距，窄屏上按窗口宽估算会差出十几像素，各栏就被挤到下一行（屏幕外）
     const box = document.querySelector('.screen:not(.hidden) .cols');
     const inner = box ? box.clientWidth - 24 : Math.min(w, 980) - 44;
-    const avail = inner - (5 * slotPx + 24) - 14 * n - 4 * n;
+    const avail = fixedW != null ? inner - fixedW - 14 * n : inner - (5 * slotPx + 24) - 14 * n - 4 * n;
     cellPx = U.clamp(Math.floor(avail / Math.max(1, sum)), w >= 640 ? 26 : 20, 44);
     document.documentElement.style.setProperty('--slot', slotPx + 'px');
   }
@@ -95,18 +96,29 @@
       for (let j = 0; j < cols.children.length; j++) cols.children[j].style.maxHeight = h > 0 ? h + 'px' : '';
     }
   }
-  function drawGrid(el, inv, onTap) {
+  function drawGrid(el, inv, onTap, key) {
     const cell = cellPx;
+    el._key = key;
     el.style.setProperty('--cell', cell + 'px');
     el.style.width = (inv.cols * cell + 4) + 'px';
     el.style.height = (inv.rows * cell + 4) + 'px';
     el.innerHTML = '';
+    el._inv = inv;
     for (let i = 0; i < inv.items.length; i++) {
       const it = inv.items[i], d = G.items[it.id], s = Inv.size(it, it.rot);
       const e = document.createElement('div');
-      e.className = 'it rar' + d.rar;
+      e.className = 'it rar' + d.rar + (it.hidden ? ' unk' : '') + (it.fresh ? ' pop' : '');
+      it.fresh = false;
       e.style.left = (it.x * cell) + 'px'; e.style.top = (it.y * cell) + 'px';
       e.style.width = (s.w * cell) + 'px'; e.style.height = (s.h * cell) + 'px';
+      e._it = it;
+      if (it.hidden) {                        // 还没翻出来：只看到一个问号
+        const q = document.createElement('b');
+        q.textContent = '?';
+        e.appendChild(q);
+        el.appendChild(e);
+        continue;
+      }
       const ic = document.createElement('i'), sc = Math.max(1, Math.floor((Math.min(s.w, s.h) * cell - 6) / 16));
       ic.style.backgroundImage = 'url(' + G.art.iconURL(it.id) + ')';
       ic.style.width = (sc * 16) + 'px'; ic.style.height = (sc * 16) + 'px';
@@ -114,20 +126,22 @@
       e.appendChild(ic);
       const tag = it.n > 1 ? 'x' + it.n : (d.mag ? it.ammo + '/' + d.mag : (d.dur ? String(Math.round(it.dur)) : ''));
       if (tag) { const b = document.createElement('b'); b.textContent = tag; e.appendChild(b); }
-      e.addEventListener('click', function (ev) { ev.stopPropagation(); onTap(it, inv); });
+      e.addEventListener('click', function (ev) { ev.stopPropagation(); if (G.drag && G.drag.blockClick) return; onTap(it, inv); });
       el.appendChild(e);
     }
   }
-  function slotEl(label, it, onTap) {
+  function slotEl(slot, it, onTap) {
     const e = document.createElement('div');
     e.className = 'slot' + (it ? ' full rar' + G.items[it.id].rar : '');
-    span(e, label);
+    e._slot = slot;
+    span(e, Inv.slotName(slot));
     if (it) {
+      e._it = it;
       const ic = document.createElement('i'), nm = document.createElement('em');
       ic.style.backgroundImage = 'url(' + G.art.iconURL(it.id) + ')';
       nm.textContent = G.items[it.id].name;
       e.appendChild(ic); e.appendChild(nm);
-      e.addEventListener('click', function (ev) { ev.stopPropagation(); onTap(it); });
+      e.addEventListener('click', function (ev) { ev.stopPropagation(); if (G.drag && G.drag.blockClick) return; onTap(it); });
     }
     return e;
   }
@@ -151,15 +165,22 @@
     const slots = $('stSlots');
     slots.innerHTML = '';
     Inv.SLOTS.forEach(function (s) {
-      slots.appendChild(slotEl(Inv.slotName(s), p.gear[s], function (it) { stashMenu(it, s); }));
+      slots.appendChild(slotEl(s, p.gear[s], function (it) { stashMenu(it, s); }));
     });
-    drawGrid($('stPockets'), p.pockets, function (it) { stashMenu(it, 'pockets'); });
-    drawGrid($('stSecure'), p.secure, function (it) { stashMenu(it, 'secure'); });
-    drawGrid($('stGrid'), p.stash, function (it) { stashMenu(it, 'stash'); });
+    drawGrid($('stPockets'), p.pockets, function (it) { stashMenu(it, 'pockets'); }, 'pockets');
+    drawGrid($('stSecure'), p.secure, function (it) { stashMenu(it, 'secure'); }, 'secure');
+    drawGrid($('stGrid'), p.stash, function (it) { stashMenu(it, 'stash'); }, 'stash');
     fitCols();
+  }
+  function rotate(it, inv) {
+    if (!Inv.canPlace(inv, it, it.x, it.y, it.rot ? 0 : 1, it.uid)) { UI.toast('这里转不开'); return; }
+    it.rot = it.rot ? 0 : 1;
+    G.persist(); renderStash();
   }
   function stashMenu(it, where) {
     const d = G.items[it.id], acts = [], price = Math.round(G.itemValue(it) * G.P.sell);
+    const inv = where === 'stash' ? prof().stash : (where === 'pockets' ? prof().pockets : prof().secure);
+    if (d.w !== d.h && inv) acts.push({ label: '旋转', fn: function () { rotate(it, inv); } });
     if (where === 'stash') {
       if (d.slot) acts.push({ label: '装备', fn: function () { equipFromStash(it); } });
     } else {
@@ -253,7 +274,7 @@
     if (h.act) { show('progress', true); txt('progTxt', h.act.label); $('progFill').style.width = (h.act.k * 100).toFixed(0) + '%'; }
     else show('progress', false);
     const can = !!h.near && !h.act;
-    if (can) txt('prompt', (h.nearOpened ? '查看 ' : '搜索 ') + h.near.name + (G.input.touch ? '' : '  [E]'));
+    if (can) txt('prompt', (h.nearLeft > 0 ? '继续搜索 ' : (h.nearOpened ? '查看 ' : '搜索 ')) + h.near.name + (G.input.touch ? '' : '  [E]'));
     show('prompt', can);
     $('tbInteract').classList.toggle('show', can);
     if (h.extract) { show('banner', true); txt('banner', '撤离中 · ' + h.extract.name + ' · ' + Math.max(0, 5 - h.extractT).toFixed(1) + ' 秒'); }
@@ -284,10 +305,20 @@
   // ———————————————————— 战局内背包 ————————————————————
   UI.openInv = function () { invOpen = true; lootOpen = false; UI.screen('inv'); renderInv(); };
   UI.closeInv = function () { invOpen = false; lootOpen = false; if (raid) raid.lootOpen = null; UI.screen(null); };
-  UI.openLoot = function () { invOpen = true; lootOpen = true; UI.screen('inv'); renderInv(); };
+  UI.openLoot = function () {
+    invOpen = true; lootOpen = true; UI.screen('inv'); renderInv();
+    // 屏幕太窄、三栏实在排不成一行时：把容器栏滚进视野，保证一打开就看得见在搜什么
+    const box = $('scr-inv').querySelector('.cols');
+    if (box) box.scrollTop = 0;
+    $('invLootSec').scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  };
   UI.closeLoot = function () { if (lootOpen) UI.closeInv(); };
-  UI.refresh = function () { if (cur === 'inv') renderInv(); };
-  UI.relayout = function () { if (cur === 'stash') renderStash(); else if (cur === 'inv') renderInv(); };
+  UI.refresh = function () {
+    if (G.drag && G.drag.active()) { refreshPending = true; return; }     // 正在拖东西：等松手再重画
+    refreshPending = false;
+    if (cur === 'inv') renderInv();
+  };
+  UI.relayout = function () { if (cur === 'stash') renderStash(); else if (cur === 'inv') renderInv(); else if (cur === 'trader' && G.trader) G.trader.render(); };
 
   function renderInv() {
     if (!raid) return;
@@ -295,21 +326,30 @@
     if (p.gear.backpack) cols.push(p.bag.cols);
     if (c) cols.push(c.inv.cols);
     fitLayout(cols);
+    // 容器栏的宽度锁成和它的网格一样宽：否则标题行（名字 + 全部拿取）和提示文字会把这一栏撑宽，整行放不下就被挤到下一行、屏幕外
+    $('invLootSec').style.width = c ? (c.inv.cols * cellPx + 4) + 'px' : '';
     txt('invKg', '负重 ' + U.fmtKg(raid.carryKg()));
     const slots = $('invSlots');
     slots.innerHTML = '';
     Inv.SLOTS.forEach(function (s) {
-      slots.appendChild(slotEl(Inv.slotName(s), p.gear[s], function (it) { raidMenu(it, s); }));
+      slots.appendChild(slotEl(s, p.gear[s], function (it) { raidMenu(it, s); }));
     });
-    drawGrid($('invPockets'), p.pockets, function (it) { raidMenu(it, 'pockets'); });
-    drawGrid($('invSecure'), p.secure, function (it) { raidMenu(it, 'secure'); });
-    if (p.gear.backpack) drawGrid($('invBag'), p.bag, function (it) { raidMenu(it, 'bag'); });
+    drawGrid($('invPockets'), p.pockets, function (it) { raidMenu(it, 'pockets'); }, 'pockets');
+    drawGrid($('invSecure'), p.secure, function (it) { raidMenu(it, 'secure'); }, 'secure');
+    if (p.gear.backpack) drawGrid($('invBag'), p.bag, function (it) { raidMenu(it, 'bag'); }, 'bag');
     else $('invBag').innerHTML = '<p class="hint">没有装备背包</p>';
     show('invLootSec', !!c);
     if (c) {
+      const left = raid.unrevealed(c), shown = c.inv.items.length - left;
       txt('invLootName', c.name);
-      drawGrid($('invLoot'), c.inv, function (it) { raidMenu(it, 'loot', c); });
-      txt('invLootHint', c.inv.items.length ? '点物品拿取' : '已经搜空了');
+      drawGrid($('invLoot'), c.inv, function (it) { raidMenu(it, 'loot', c); }, 'loot');
+      show('invLootProg', left > 0);
+      if (left > 0) {
+        txt('invLootTxt', '搜索中  ' + shown + '/' + c.inv.items.length);
+        $('invLootFill').style.width = (U.clamp((shown - 1 + c.revT / (c.revDur || 1)) / c.inv.items.length, 0, 1) * 100).toFixed(0) + '%';
+      }
+      $('invTakeAll').disabled = shown === 0;
+      txt('invLootHint', left > 0 ? '翻出来一件就能拿一件，不用等搜完' : (c.inv.items.length ? '点物品拿取，或直接拖到背包里' : '已经搜空了'));
     }
     fitCols();
   }
@@ -317,6 +357,7 @@
     const d = G.items[it.id], acts = [], p = raid.player;
     const inv = where === 'bag' ? p.bag : p.pockets, again = function () { renderInv(); };
     if (where === 'loot') {
+      if (d.w !== d.h) acts.push({ label: '旋转', fn: function () { if (Inv.canPlace(c.inv, it, it.x, it.y, it.rot ? 0 : 1, it.uid)) { it.rot = it.rot ? 0 : 1; again(); } else UI.toast('这里转不开'); } });
       acts.push({ label: '拿取', fn: function () { raid.take(c, it); again(); } });
       acts.push({ label: '放入保险箱', fn: function () { raid.takeSecure(c, it); again(); } });
     } else if (where === 'gear') {
@@ -331,6 +372,74 @@
     }
     UI.itemMenu(d.name, desc(it), acts);
   }
+
+  // ———————————————————— 拖放 ————————————————————
+  function slotOk(it, slot) {
+    const d = G.items[it.id];
+    if (!d.slot) return false;
+    return d.slot === 'weapon' ? (slot === 'primary' || slot === 'secondary') : d.slot === slot;
+  }
+  // src：{ it, inv, slot, key }；dst：{ inv, x, y, key } 或 { slot }
+  function stashMove(src, dst) {
+    const p = prof(), it = src.it, no = function (m) { UI.toast(m); G.audio.deny(); return false; };
+    if (dst.slot) {
+      if (!slotOk(it, dst.slot)) return no('这个栏位放不了它');
+      if (src.slot === dst.slot) return true;
+      const old = p.gear[dst.slot];
+      if (src.inv) {
+        Inv.remove(src.inv, it);
+        if (old && !Inv.add(src.inv, old)) { Inv.add(src.inv, it); return no('没有空间放换下来的装备'); }
+      } else p.gear[src.slot] = old;
+      p.gear[dst.slot] = it;
+      return true;
+    }
+    if (src.slot) {
+      if (!G.drag.moveTo(p.gear[src.slot], null, dst.inv, dst.x, dst.y)) return no('这里放不下');
+      p.gear[src.slot] = null;
+      return true;
+    }
+    if (!G.drag.moveTo(it, src.inv, dst.inv, dst.x, dst.y)) return no(src.inv === dst.inv ? '这里放不下' : '那一栏放不下了');
+    return true;
+  }
+  function raidMove(src, dst) {
+    const r = raid, p = r.player, it = src.it, no = function (m) { UI.toast(m); G.audio.deny(); return false; };
+    if (dst.slot) {
+      if (!slotOk(it, dst.slot)) return no('这个栏位放不了它');
+      if (src.slot === dst.slot) return true;
+      const old = p.gear[dst.slot];
+      if (src.inv) {
+        Inv.remove(src.inv, it);
+        if (dst.slot === 'backpack' && p.bag.items.length) { Inv.add(src.inv, it); return no('先清空背包再更换'); }
+        if (old && !Inv.add(src.inv, old)) { Inv.add(src.inv, it); return no('没有空间放换下来的装备'); }
+      } else p.gear[src.slot] = old;
+      p.gear[dst.slot] = it;
+      if (dst.slot === 'backpack') p.bag = Inv.make(G.items[it.id].grid[0], G.items[it.id].grid[1]);
+      if (dst.slot === 'primary' || dst.slot === 'secondary') { p.cur = dst.slot === 'primary' ? 0 : 1; p.reloading = null; }
+      G.emit('equip', it);
+      return true;
+    }
+    if (src.slot) {
+      if (src.slot === 'backpack' && p.bag.items.length) return no('背包里有东西，不能卸下');
+      if (!G.drag.moveTo(p.gear[src.slot], null, dst.inv, dst.x, dst.y)) return no('这里放不下');
+      p.gear[src.slot] = null;
+      if (src.slot === 'backpack') p.bag = Inv.make(0, 0);
+      if ((src.slot === 'primary' && p.cur === 0) || (src.slot === 'secondary' && p.cur === 1)) { p.reloading = null; if (p.gear[1 - p.cur]) p.cur = 1 - p.cur; }
+      G.emit('equip', null);
+      return true;
+    }
+    const fromLoot = src.key === 'loot', toLoot = dst.key === 'loot';
+    if (fromLoot && !toLoot && r.carryKg() + G.itemKg(it) > G.P.hardKg + 6) return no('太重了，带不动');
+    if (!G.drag.moveTo(it, src.inv, dst.inv, dst.x, dst.y)) return no(src.inv === dst.inv ? '这里放不下' : '那一栏放不下了');
+    if (fromLoot && !toLoot) { r.stats.value += G.itemValue(it); G.emit('pickup', it); }
+    else G.emit('move');
+    return true;
+  }
+  UI.current = function () { return cur; };
+  UI.dragCtx = function () {
+    if (cur === 'stash') return { move: stashMove, done: function () { G.persist(); renderStash(); } };
+    if (cur === 'inv' && raid && !raid.over) return { move: raidMove, done: function () { renderInv(); } };
+    return null;
+  };
 
   // ———————————————————— 结算 ————————————————————
   UI.showResult = function (o) {
@@ -385,6 +494,7 @@
       switch (act) {
         case 'raid': tryRaid(t); break;
         case 'stash': UI.screen('stash'); break;
+        case 'trader': UI.screen('trader'); break;
         case 'help': helpFrom = cur; UI.screen('help'); break;
         case 'helpback': UI.screen(helpFrom || 'menu'); break;
         case 'menu': UI.screen('menu'); break;
@@ -396,6 +506,7 @@
         case 'fs': toggleFullscreen(); break;
         case 'close-inv': UI.closeInv(); break;
         case 'close-stash': UI.screen('menu'); break;
+        case 'close-trader': UI.screen('menu'); break;
       }
     });
     $('btnPause').addEventListener('click', function () { G.audio.init(); G.audio.click(); if (invOpen) UI.closeInv(); G.pause(true); });
@@ -403,7 +514,17 @@
     $('qBand').addEventListener('click', function () { if (raid) raid.quickMed('bandage'); });
     $('qMed').addEventListener('click', function () { if (raid) raid.quickMed('medkit'); });
     $('itemmenu').addEventListener('click', function (e) { if (e.target === this) UI.itemMenu(null); });
+    $('invTakeAll').addEventListener('click', function () {
+      if (!raid || !raid.lootOpen) return;
+      const n = raid.takeAll(raid.lootOpen);
+      UI.toast(n > 0 ? '拿了 ' + n + ' 件' : '没有能拿的');
+      renderInv();
+    });
     $('qBand').firstElementChild.style.backgroundImage = 'url(' + G.art.iconURL('bandage') + ')';
     $('qMed').firstElementChild.style.backgroundImage = 'url(' + G.art.iconURL('medkit') + ')';
   };
+  UI.drawGrid = drawGrid;
+  UI.fit = fitLayout;
+  UI.fitCols = fitCols;
+  UI.cellPx = function () { return cellPx; };
 })(typeof window !== 'undefined' ? window : globalThis);

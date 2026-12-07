@@ -58,6 +58,11 @@
   Au.hurt = function () { noise(0.14, 300, 1, 0.6, 'lowpass'); tone(120, 60, 0.16, 0.5); };
   Au.search = function () { noise(0.3, 2600, 2, 0.12); };
   Au.open = function () { tone(440, 660, 0.1, 0.2, 'triangle'); };
+  Au.reveal = function (rar) {            // 翻出一件东西：越稀有音越高，稀有以上再响一声
+    const f = [520, 620, 740, 880, 1040][rar || 0];
+    tone(f, f * 1.5, 0.12, 0.2, 'triangle');
+    if (rar >= 3) setTimeout(function () { tone(f * 1.5, f * 2, 0.16, 0.2, 'triangle'); }, 90);
+  };
   Au.heal = function () { tone(520, 780, 0.25, 0.2, 'sine'); };
   Au.alert = function () { tone(880, 880, 0.08, 0.16, 'square'); setTimeout(function () { tone(1175, 1175, 0.1, 0.16, 'square'); }, 90); };
   Au.step = function () { noise(0.05, 400, 1, 0.12, 'lowpass'); };

@@ -171,7 +171,7 @@ ok(body && body.inv.items.length >= 2 && body.who === en.who, '敌人尸体变�
 
 console.log('== 9. 战局：搜刮与物品操作 ==');
 r = solo(newRaid(101));
-const box = r.containers.find(function (c) { return c.kind === 'crate' && c.inv.items.length > 0; });
+const box = r.containers.find(function (c) { return c.kind === 'crate' && c.inv.items.length >= 2; });
 let spot = null;
 [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(function (d) {
   const x = box.x + d[0], y = box.y + d[1];
@@ -179,12 +179,21 @@ let spot = null;
 });
 r.player.x = spot.x; r.player.y = spot.y; r.update(DT);
 ok(r.near === box, '站到容器旁出现交互提示');
+ok(box.inv.items.every(function (x) { return x.hidden; }) && !box.opened, '没搜之前：容器盖着，里面的东西都看不见');
 G.input.interact = true; step(r, 1);
-ok(!!r.player.searching && r.player.searching.c === box, '开始搜索');
-step(r, Math.ceil(box.search / DT) + 5);
-ok(box.opened && r.lootOpen === box && !r.player.searching, '搜索完成并打开容器');
-const it = box.inv.items[0], kg0 = r.carryKg();
-ok(r.take(box, it) && box.inv.items.indexOf(it) < 0 && r.carryKg() > kg0, '拿取物品，负重增加');
+ok(box.opened && r.lootOpen === box && !!r.player.searching, '按下搜索：盖子打开、面板弹出、开始翻找');
+step(r, Math.ceil(box.revDur / DT) + 2);
+ok(r.unrevealed(box) === box.inv.items.length - 1 && !!r.player.searching, '翻出第一件后还在继续搜');
+const rev1 = box.inv.items.find(function (x) { return !x.hidden; }), hid1 = box.inv.items.find(function (x) { return x.hidden; });
+ok(rev1 && hid1 && !r.take(box, hid1, true) && box.inv.items.indexOf(hid1) >= 0, '没翻出来的东西拿不走');
+const kg0 = r.carryKg();
+ok(r.take(box, rev1) && box.inv.items.indexOf(rev1) < 0 && r.carryKg() > kg0, '边搜边拿：翻出来的那件已经进了背包');
+step(r, Math.ceil(r.unrevealed(box) * box.revDur / DT) + 5);
+ok(r.unrevealed(box) === 0 && !r.player.searching && r.stats.looted === 1, '剩下的全部翻出，搜索结束');
+const it = box.inv.items[0];
+ok(it && !it.hidden && r.take(box, it), '拿取物品');
+const left0 = box.inv.items.length;
+ok(r.takeAll(box) === left0 && box.inv.items.length === 0, '全部拿取：剩下的几件一次拿完');
 const rf = G.item('w_rifle');
 Inv.add(r.player.bag, rf);
 ok(r.equip(rf, r.player.bag) && r.player.gear.secondary === rf, '从背包把步枪装备到副武器栏');
@@ -254,6 +263,34 @@ for (let i = 0; i < 60 * 90; i++) {
 }
 clearInput();
 ok(bad === 0 && frames >= 5, '所有角色坐标合法、不卡进墙里；渲染 ' + frames + ' 帧无异常', '结束状态：' + (r.over ? r.over.result : '仍在进行') + '，击杀 ' + r.stats.kills + '，开火 ' + r.stats.shots);
+
+console.log('== 13. 拖放与商人 ==');
+H.load(sb, ['drag.js']);
+const Dr = G.drag, a1 = Inv.make(4, 4), b1 = Inv.make(3, 3);
+const g1 = G.item('v_gpu'), g2 = G.item('v_watch');
+Inv.add(a1, g1); Inv.add(b1, g2);
+ok(Dr.moveTo(g1, a1, b1, 1, 1) && b1.items.indexOf(g1) >= 0 && a1.items.length === 0 && g1.x === 1 && g1.y === 1, '跨网格拖放：落到指定格子');
+ok(!Dr.moveTo(g1, b1, b1, 3, 3) && g1.x === 1 && g1.y === 1, '同网格拖到放不下的位置：保持原位');
+const g3 = G.item('v_bolts');
+Inv.add(a1, g3);
+ok(Dr.moveTo(g3, a1, b1, 0, 0) && g3.x === 1 && g3.y === 0 && b1.items.indexOf(g3) >= 0, '指针处被占：落到最近的空位');
+const s1 = G.item('a_9mm', 30), s2 = G.item('a_9mm', 20);
+Inv.add(a1, s1); Inv.add(b1, s2);
+const n0 = s2.n;
+ok(Dr.moveTo(s1, a1, b1, s2.x, s2.y) && s2.n === n0 + 30 && a1.items.indexOf(s1) < 0, '拖到同类物品上：并成一堆');
+const full = Inv.make(2, 1), w1 = G.item('w_pistol'), sw = G.item('v_coin');
+Inv.add(full, w1); Inv.add(a1, sw);
+ok(Dr.moveTo(sw, a1, full, 0, 0) && full.items.indexOf(sw) >= 0 && a1.items.indexOf(w1) >= 0, '目标放不下时和指针下的物品对调');
+const pr2 = G.newProfile(), mm0 = pr2.money;
+ok(G.traderBuy(pr2, 'medkit', 1) === null && pr2.money === mm0 - G.buyPrice('medkit') && pr2.trader.zhou.medkit === 4 && Inv.count(pr2.stash, 'medkit') === 3, '买急救包：扣钱、货架减一、东西进仓库');
+ok(G.traderBuy(pr2, 'w_rifle', 1) === '没有这件货', '货架上没有的货买不了');
+ok(G.traderBuy(pr2, 'a_9mm', 30) === null && Inv.count(pr2.stash, 'a_9mm') === 150, '买 30 发 9mm：一次进一格');
+const poor = G.newProfile();
+poor.money = 10;
+ok(G.traderBuy(poor, 'w_smg', 1) === '钱不够' && poor.money === 10, '钱不够买不了');
+const cn2 = G.item('v_coin'), mv = G.sellPrice(cn2), mm1 = pr2.money;
+Inv.add(pr2.stash, cn2);
+ok(G.traderSell(pr2, cn2, 'stash') === mv && pr2.money === mm1 + mv && Inv.count(pr2.stash, 'v_coin') === 0, '卖古币：钱到账、东西出库');
 
 console.log(fails ? '\n有 ' + fails + ' 项未通过' : '\n全部通过');
 process.exit(fails ? 1 : 0);

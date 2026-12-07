@@ -46,6 +46,7 @@
   <div id="zoneR"></div>
   <div id="stickL" class="stick"><i></i></div>
   <div id="stickR" class="stick"><i></i></div>
+  <button class="tbtn" id="tbFire">开火</button>
   <button class="tbtn" id="tbInteract" data-act="interact">搜索</button>
   <button class="tbtn" id="tbReload" data-act="reload">换弹</button>
   <button class="tbtn" id="tbSwap" data-act="swap">切枪</button>
@@ -66,7 +67,9 @@
         <h3>背包</h3><div class="grid" id="invBag"></div>
       </section>
       <section id="invLootSec">
-        <h3 id="invLootName">容器</h3><div class="grid" id="invLoot"></div>
+        <h3><span id="invLootName">容器</span><button class="mini" id="invTakeAll">全部拿取</button></h3>
+        <div class="lprog hidden" id="invLootProg"><span id="invLootTxt"></span><div class="pbar"><i id="invLootFill"></i></div></div>
+        <div class="grid" id="invLoot"></div>
         <p class="hint" id="invLootHint"></p>
       </section>
     </div>
@@ -80,6 +83,7 @@
     <p class="tag">搜 · 打 · 撤</p>
     <div class="me" id="me"></div>
     <button class="btn" data-act="raid">进入战局</button>
+    <button class="btn alt" data-act="trader">商人</button>
     <button class="btn alt" data-act="stash">仓库与装备</button>
     <button class="btn alt" data-act="help">操作说明</button>
     <button class="btn alt" data-act="fs">全屏</button>
@@ -101,6 +105,24 @@
       </section>
     </div>
     <div class="sheet-foot"><span class="hint">点物品：装备 / 放回仓库 / 出售</span><button class="btn small" data-act="raid">进入战局</button></div>
+  </div>
+</div>
+
+<!-- 商人 -->
+<div id="scr-trader" class="screen hidden">
+  <div class="sheet">
+    <div class="sheet-head"><h2>商人</h2><span id="trMoney"></span><button class="x" data-close="trader">返回</button></div>
+    <div class="cols">
+      <section id="trShop" data-drop="sell">
+        <div class="tr-who"><i id="trFace"></i><div><b id="trName"></b><em id="trTitle"></em><p id="trSay"></p></div></div>
+        <div id="trList"></div>
+        <p class="hint">点商品购买 · 把仓库里的东西拖到商人身上就能卖掉</p>
+      </section>
+      <section>
+        <h3>我的仓库 <small id="trCap"></small></h3><div class="grid" id="trGrid"></div>
+        <button class="btn small" id="trSellAll">卖出全部物资</button>
+      </section>
+    </div>
   </div>
 </div>
 
@@ -130,7 +152,7 @@
   <div class="menu">
     <h2>操作说明</h2>
     <div class="help">
-      <p><b>手机</b>　左半屏拖动 = 移动，推到最外圈 = 冲刺；右半屏拖动 = 瞄准并开火，轻点 = 自动瞄准最近的敌人开火。右下角按钮：搜索、换弹、切枪、背包。</p>
+      <p><b>手机</b>　左半屏拖动 = 移动，推到最外圈 = 冲刺；右半屏拖动 = 瞄准。右下角「开火」按住连发（会自动瞄准最近的敌人；按住时拖动可以边打边转方向）。其余按钮：搜索、换弹、切枪、背包。</p>
       <p><b>电脑</b>　WASD 移动，Shift 冲刺，鼠标瞄准、左键开火；R 换弹，Q 切枪，E 搜索，Tab 背包，4 绷带，5 急救包，Esc 暂停。</p>
       <p><b>玩法</b>　进图后搜容器、打敌人，把值钱的东西装进背包，在倒计时结束前走到绿色撤离点，站满 5 秒才算撤离成功。</p>
       <p><b>代价</b>　阵亡或超时，只保住保险箱里的东西，其余全丢。负重超过 18 kg 会变慢，超过 34 kg 无法冲刺。</p>
@@ -153,6 +175,8 @@
 <script src="js/audio.js"></script>
 <script src="js/input.js"></script>
 <script src="js/ui.js"></script>
+<script src="js/drag.js"></script>
+<script src="js/trader.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>
