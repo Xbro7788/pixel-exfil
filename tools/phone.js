@@ -18,7 +18,7 @@ const W = Number(process.argv[2]) || 844, H = Number(process.argv[3]) || 390;
 const SCEN = process.argv[4] || 'full';
 const PORT = Number(process.env.PORT) || 8766;
 const SEED = process.argv[5] || '101';
-const URL = 'http://localhost:' + PORT + '/?seed=' + SEED;
+const URL = process.env.URL || 'http://localhost:' + PORT + '/?seed=' + SEED;   // 环境变量 URL 可指向线上地址
 const OUT = path.join(__dirname, 'out-phone');
 const EDGE = [
   'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe',
@@ -82,7 +82,7 @@ function connect(wsUrl) {
       } else if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') {
         errors.push('console.error: ' + m.params.args.map(function (a) { return a.value || a.description || ''; }).join(' '));
       } else if (m.method === 'Log.entryAdded' && m.params.entry.level === 'error') {
-        errors.push('log: ' + m.params.entry.text);
+        errors.push('log: ' + m.params.entry.text + (m.params.entry.url ? ' ← ' + m.params.entry.url : ''));
       }
     });
   });
@@ -97,8 +97,8 @@ async function main() {
     '--headless=new', '--remote-debugging-port=' + dbg, '--remote-allow-origins=*', '--user-data-dir=' + profile,
     '--no-first-run', '--no-default-browser-check', '--disable-gpu', '--hide-scrollbars', '--mute-audio',
     '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows',
-    '--window-size=' + W + ',' + H, 'about:blank'
-  ], { stdio: 'ignore' });
+    '--window-size=' + W + ',' + H
+  ].concat(process.env.EDGE_ARGS ? process.env.EDGE_ARGS.split('|') : [], ['about:blank']), { stdio: 'ignore' });   // EDGE_ARGS 可给浏览器加参数，多个参数用 | 分隔（例如 DNS 映射）
 
   let cdp = null;
   try {
